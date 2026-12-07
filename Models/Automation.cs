@@ -39,6 +39,8 @@ public static class ActionTypes
     public const string Webhook = "webhook";
     public const string Archive = "archive";
     public const string AskAgent = "ask_agent";
+    public const string EnrollSequence = "enroll_sequence";
+    public const string StopSequences = "stop_sequences";
 
     public static readonly (string Id, string Label, string[] Boards)[] All =
     [
@@ -49,6 +51,8 @@ public static class ActionTypes
         (SetStatus, "Cambiar el estado", ["leads"]),
         (CreateTask, "Crear una actividad", ["leads", "deals", "contacts", "companies"]),
         (SendEmail, "Enviar correo con plantilla", ["leads", "deals", "contacts", "companies"]),
+        (EnrollSequence, "Inscribir en una secuencia de correos", ["leads", "deals", "contacts"]),
+        (StopSequences, "Sacar de las secuencias de correos", ["leads", "deals", "contacts"]),
         (Webhook, "Llamar a un webhook (POST)", ["leads", "deals", "contacts", "companies"]),
         (Archive, "Archivar el elemento", ["leads", "deals", "contacts", "companies"]),
     ];

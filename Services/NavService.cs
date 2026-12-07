@@ -69,6 +69,7 @@ public class NavService
         new("products", "Productos", "productos", "box", "Ventas"),
         new("documents", "Documentos", "documentos", "doc", "Ventas"),
         new("templates", "Plantillas de correo", "plantillas", "mail", "Ventas"),
+        new("sequences", "Secuencias de correo", "secuencias", "mail", "Ventas"),
         new("forms", "Formularios", "formularios", "form", "Ventas"),
         new("prioridades", "Prioridades", "prioridades", "check", "Análisis"),
         new("income", "Panel de ingresos", "ingresos", "chart", "Análisis"),

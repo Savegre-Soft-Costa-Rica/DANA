@@ -3,6 +3,7 @@
 @inject PipelineService Pipelines
 @inject UserService Users
 @inject EmailService Email
+@inject SequenceService Sequences
 @inject IJSRuntime JS
 @inject DialogService Dialogs
 
@@ -119,6 +120,13 @@ else
                                     <select value='@a.Get("templateId")' @onchange='e => a.Params["templateId"] = e.Value?.ToString() ?? string.Empty'><option value="">— plantilla —</option>@foreach (var t in _templates) { <option value="@t.Id">@t.Name</option> }</select>
                                     <span class="muted small align-self-center">al correo del elemento (en negociaciones: del contacto o compañía)</span>
                                     break;
+                                case ActionTypes.EnrollSequence:
+                                    <select value='@a.Get("sequenceId")' @onchange='e => a.Params["sequenceId"] = e.Value?.ToString() ?? string.Empty'><option value="">— secuencia —</option>@foreach (var sq in _sequences) { <option value="@sq.Id">📨 @sq.Name (@sq.Steps.Count correos)</option> }</select>
+                                    <span class="muted small align-self-center">se envían solos según los días de cada paso</span>
+                                    break;
+                                case ActionTypes.StopSequences:
+                                    <span class="muted small align-self-center">detiene todas las secuencias abiertas del elemento</span>
+                                    break;
                                 case ActionTypes.Webhook:
                                     <input class="wide" placeholder="https://… (recibirá un POST JSON con el elemento)" value='@a.Get("url")' @onchange='e => a.Params["url"] = e.Value?.ToString() ?? string.Empty' />
                                     break;
@@ -183,12 +191,14 @@ else
     [Inject] private Dana.Services.Ai.AgentService AgentSvc { get; set; } = default!;
     private List<(string Id, string Label)> _stages = new();
     private List<EmailTemplate> _templates = new();
+    private List<Sequence> _sequences = new();
 
     protected override async Task OnInitializedAsync()
     {
         _people = (await Users.GetAllAsync()).Where(u => u.IsActive).Select(u => u.Name).OrderBy(n => n).ToList();
         _stages = (await Pipelines.GetAllAsync()).SelectMany(p => p.OrderedStages.Select(s => (s.Id, $"{p.Name} · {s.Name}"))).ToList();
         _templates = await Email.GetTemplatesAsync();
+        _sequences = await Sequences.GetAllAsync();
         _agents = (await AgentSvc.GetAllAsync()).Where(x => x.IsActive).ToList();
         _items = await AutoSvc.GetAllAsync();
     }
@@ -235,6 +245,8 @@ else
             ActionTypes.SetStatus => $"estado → {LeadStatuses.Get(a.Get("status")).Name}",
             ActionTypes.CreateTask => $"crear {TaskKinds.Get(a.Get("kind", TaskKinds.Task)).Name.ToLower()} en {a.Get("days", "1")} día(s)",
             ActionTypes.SendEmail => $"enviar correo «{_templates.FirstOrDefault(t => t.Id == a.Get("templateId"))?.Name ?? "plantilla"}»",
+            ActionTypes.EnrollSequence => $"inscribir en la secuencia «{_sequences.FirstOrDefault(x => x.Id == a.Get("sequenceId"))?.Name ?? "secuencia"}»",
+            ActionTypes.StopSequences => "sacar de las secuencias",
             ActionTypes.Webhook => "llamar webhook",
             ActionTypes.AskAgent => $"consultar al agente {_agents.FirstOrDefault(x => x.Id == a.Get("agentId"))?.Name ?? "IA"}",
             ActionTypes.Archive => "archivar",
@@ -247,6 +259,7 @@ else
         () => new Automation { Name = "Avisar al responsable al ganar", BoardKey = "deals", Trigger = new() { Type = TriggerTypes.StageChanged, Params = new() { ["stageId"] = _stages.FirstOrDefault(s => s.Label.EndsWith("Ganada")).Id ?? "" } }, Actions = [new() { Type = ActionTypes.Notify, Params = new() { ["user"] = "@assignee", ["text"] = "🎉 ¡Negociación ganada! {{titulo}} por ${{importe}}" } }] },
         () => new Automation { Name = "Nuevo prospecto: asignar y programar llamada", BoardKey = "leads", Trigger = new() { Type = TriggerTypes.Created }, Actions = [new() { Type = ActionTypes.Assign, Params = new() { ["user"] = "@roundrobin" } }, new() { Type = ActionTypes.CreateTask, Params = new() { ["kind"] = TaskKinds.Call, ["title"] = "Primer contacto: {{titulo}}", ["days"] = "1", ["user"] = "@assignee" } }] },
         () => new Automation { Name = "Cierre vencido: avisar y crear tarea", BoardKey = "deals", Trigger = new() { Type = TriggerTypes.OverdueClose }, Actions = [new() { Type = ActionTypes.Notify, Params = new() { ["user"] = "@assignee", ["text"] = "📅 Venció el cierre previsto de {{titulo}}" } }, new() { Type = ActionTypes.CreateTask, Params = new() { ["kind"] = TaskKinds.Task, ["title"] = "Actualizar fecha de cierre: {{titulo}}", ["days"] = "0", ["user"] = "@assignee" } }] },
+        () => new Automation { Name = "Prospecto nuevo: inscribir en secuencia de seguimiento", BoardKey = "leads", Trigger = new() { Type = TriggerTypes.Created }, Actions = [new() { Type = ActionTypes.EnrollSequence, Params = new() { ["sequenceId"] = _sequences.FirstOrDefault()?.Id ?? "" } }] },
         () => new Automation { Name = "Prospecto calificado: enviar correo", BoardKey = "leads", Trigger = new() { Type = TriggerTypes.StatusChanged, Params = new() { ["status"] = LeadStatuses.Qualified } }, Actions = [new() { Type = ActionTypes.SendEmail, Params = new() { ["templateId"] = _templates.FirstOrDefault()?.Id ?? "" } }] },
         () => new Automation { Name = "Negociación perdida: archivar", BoardKey = "deals", Trigger = new() { Type = TriggerTypes.StageChanged, Params = new() { ["stageId"] = _stages.FirstOrDefault(s => s.Label.EndsWith("Perdida")).Id ?? "" } }, Actions = [new() { Type = ActionTypes.CreateTask, Params = new() { ["kind"] = TaskKinds.Task, ["title"] = "Registrar motivo de pérdida: {{titulo}}", ["days"] = "1", ["user"] = "@assignee" } }] },
         () => new Automation { Name = "Nueva compañía: avisar al equipo", BoardKey = "companies", Trigger = new() { Type = TriggerTypes.Created }, Actions = [new() { Type = ActionTypes.Notify, Params = new() { ["user"] = _people.FirstOrDefault() ?? "@assignee", ["text"] = "Nueva compañía registrada: {{titulo}}" } }] },

@@ -73,6 +73,12 @@ public class AgentTools
             new { type = "object", properties = new { url = new { type = "string" } }, required = new[] { "url" } }),
         new("enviar_correo", "Enviar correo", "OBLIGATORIA para enviar correos: prepara el envío con destinatario, asunto y cuerpo. No envía de inmediato: el sistema muestra al usuario una tarjeta con botones para confirmar o cancelar, así que invócala directamente sin pedir permiso antes. Opcionalmente tipo e id del registro asociado para dejar constancia en su línea de tiempo.",
             new { type = "object", properties = new { para = new { type = "string" }, asunto = new { type = "string" }, cuerpo = new { type = "string" }, tipo = new { type = "string", @enum = new[] { "lead", "contact", "company", "deal" } }, id = new { type = "string" }, documentoId = new { type = "string", description = "Id de un documento del sistema para adjuntarlo" }, formato = new { type = "string", @enum = new[] { "pdf", "word" }, description = "Formato del documento adjunto (pdf por defecto)" }, adjuntoId = new { type = "string", description = "Id de un archivo adjunto para reenviarlo" } }, required = new[] { "para", "asunto", "cuerpo" } }, Write: true, Confirm: true),
+        new("secuencias_listar", "Listar secuencias de correo", "Lista las secuencias de seguimiento por correo (cadencias): nombre, id, número de correos y días entre ellos, si piden aprobación, inscritos activos y correos enviados. Úsala antes de inscribir un registro.",
+            new { type = "object", properties = new { } }),
+        new("secuencia_inscribir", "Inscribir en secuencia", "Inscribe un prospecto (lead), contacto o negociación (deal) en una secuencia de correos: Dana le enviará sola cada correo según los días de la secuencia y lo sacará si responde (estado Calificado/No calificado/Convertido) o se cierra la negociación. secuencia = nombre o id. El registro debe tener correo.",
+            new { type = "object", properties = new { secuencia = new { type = "string" }, tipo = new { type = "string", @enum = new[] { "lead", "contact", "deal" } }, id = new { type = "string" } }, required = new[] { "secuencia", "tipo", "id" } }, Write: true),
+        new("secuencia_detener", "Sacar de secuencias", "Detiene todas las secuencias de correo abiertas de un registro (p. ej. porque respondió o pidió no recibir más correos).",
+            new { type = "object", properties = new { tipo = new { type = "string", @enum = new[] { "lead", "contact", "deal" } }, id = new { type = "string" }, motivo = new { type = "string" } }, required = new[] { "tipo", "id" } }, Write: true),
         new("enviar_mensaje", "Enviar SMS/WhatsApp", "Prepara y envía un SMS o WhatsApp mediante Twilio. Llámala directamente (el sistema pide la confirmación al usuario con un botón). canal: sms | whatsapp; numero en formato internacional.",
             new { type = "object", properties = new { canal = new { type = "string", @enum = new[] { "sms", "whatsapp" } }, numero = new { type = "string" }, texto = new { type = "string" }, tipo = new { type = "string", @enum = new[] { "lead", "contact", "company", "deal" } }, id = new { type = "string" } }, required = new[] { "canal", "numero", "texto" } }, Write: true, Confirm: true),
         new("notificar_usuario", "Notificar a un usuario", "Envía una notificación interna (campana) a un usuario del sistema con un texto y un enlace opcional.",
@@ -217,6 +223,9 @@ public class AgentTools
                 "adjuntos_listar" => await AttachmentsAsync(Str(input, "tipo"), Str(input, "id"), ctx),
                 "adjunto_leer" => await AttachmentReadAsync(Str(input, "id")),
                 "enviar_correo" => await SendEmailAsync(input, author),
+                "secuencias_listar" => await SequencesListAsync(),
+                "secuencia_inscribir" => await SequenceEnrollAsync(Str(input, "secuencia"), Str(input, "tipo"), Str(input, "id"), author),
+                "secuencia_detener" => await SequenceStopAsync(Str(input, "tipo"), Str(input, "id"), Str(input, "motivo"), author),
                 "enviar_mensaje" => await SendMessageAsync(input, author),
                 "notificar_usuario" => await NotifyAsync(input, author),
                 "recordar" => await RememberAsync(ctx, Str(input, "texto"), Str(input, "alcance")),
@@ -449,6 +458,36 @@ public class AgentTools
             case "product": { var p = await _products.GetByIdAsync(id) ?? throw new ArgumentException("Producto no encontrado"); Apply(p, datos); p.UpdatedBy = author; await _products.UpdateAsync(p); return Ser(new { ok = true, id, enlace = "productos" }); }
             default: throw new ArgumentException("Tipo no válido: " + tipo);
         }
+    }
+
+    // ---------- secuencias de correo ----------
+    private SequenceService Seqs => _sp.GetRequiredService<SequenceService>();
+
+    private async Task<string> SequencesListAsync()
+    {
+        var seqs = await Seqs.GetAllAsync();
+        var enrollments = await Seqs.GetEnrollmentsAsync();
+        return Ser(seqs.Select(s => new
+        {
+            s.Id, nombre = s.Name, s.Description, activa = s.IsEnabled, correos = s.Steps.Count,
+            dias = s.Steps.Select(x => x.DelayDays), requiereAprobacion = s.RequireApproval,
+            inscritosActivos = enrollments.Count(e => e.SequenceId == s.Id && EnrollmentStatuses.IsOpen(e.Status)),
+            enviados = s.SentCount
+        }));
+    }
+
+    private async Task<string> SequenceEnrollAsync(string secuencia, string tipo, string id, string author)
+    {
+        var seq = await Seqs.FindByNameOrIdAsync(secuencia) ?? throw new ArgumentException($"No existe la secuencia «{secuencia}». Usa secuencias_listar.");
+        var r = await Seqs.EnrollAsync(seq.Id!, tipo, id, author);
+        if (!r.Ok) throw new InvalidOperationException(r.Message);
+        return Ser(new { ok = true, mensaje = r.Message, proximoEnvioUtc = r.Enrollment?.NextRunAt });
+    }
+
+    private async Task<string> SequenceStopAsync(string tipo, string id, string motivo, string author)
+    {
+        var n = await Seqs.StopForEntityAsync(tipo, id, string.IsNullOrWhiteSpace(motivo) ? "detenida por " + author : motivo, author);
+        return Ser(new { ok = true, detenidas = n });
     }
 
     private async Task<string> NoteAsync(string tipo, string id, string texto, string author)
