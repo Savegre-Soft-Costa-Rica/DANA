@@ -77,7 +77,8 @@ public class IntegrationTests
         if (Skip) return;
         var users = _f.Get<UserService>();
         await users.RegisterAsync("admin.t@test.com", "Admin T", "Clave12345");
-        await users.RegisterAsync("ana.t@test.com", "Ana T", "Clave12345");
+        var (ana, _) = await users.RegisterAsync("ana.t@test.com", "Ana T", "Clave12345");
+        await users.SetActiveAsync(ana!.Id!, true); // las cuentas auto-registradas quedan inactivas hasta que un admin las aprueba
         var tasks = _f.Get<TaskService>();
         var notif = _f.Get<NotificationService>();
         var before = await notif.CountUnreadAsync("Ana T");
