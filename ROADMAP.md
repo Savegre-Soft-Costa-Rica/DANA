@@ -102,6 +102,13 @@ Dos ejes ortogonales: la **naturaleza del ingreso** (venta única vs suscripció
 - ✅ **Panel de ingresos** (`/ingresos`): MRR/ARR, suscripciones activas y churn del mes, por cobrar/vencido, renovaciones a 30 días, cobros vencidos y suscripciones por estado.
 - ⬜ **Mejoras futuras**: posteo automático de los asientos de tractos, reconocimiento de ingresos de prepagos anuales (ingreso diferido), histórico de MRR y confirmar el tratamiento fiscal de los tractos con contador.
 
+## Secuencias de seguimiento por correo (7 dic 2026) ✅
+- ✅ **Secuencias** (`/secuencias`): cadencias de N correos con días de espera por paso (texto propio o plantilla), ventana de envío en hora local, solo lunes a viernes, tope diario, remitente (SMTP personal o global) y modo **con aprobación** (pestaña *Por aprobar*: editar, aprobar, omitir o detener).
+- ✅ **Worker** `SequenceWorker` (cada minuto) que envía los pasos pendientes; reintenta cada hora si falla el SMTP y detiene la inscripción tras 3 fallos.
+- ✅ **Salida automática**: el prospecto sale al pasar a Calificado / No calificado / Convertido (configurable) y la negociación al cerrarse; también al archivarse o borrarse.
+- ✅ Inscribir desde la pestaña *Inscribir prospectos* (selección masiva), con la acción de automatización **Inscribir en una secuencia de correos** (y *Sacar de las secuencias*) o por agentes de IA/MCP (`secuencias_listar`, `secuencia_inscribir`, `secuencia_detener`; Leo las trae en su plantilla).
+- ⬜ Siguiente: leer respuestas por IMAP para detener la secuencia cuando el prospecto contesta, baja (opt-out) con enlace y deduplicación de prospectos.
+
 ## Ideas futuras
 - Integración de calendario (Google/Outlook), llamadas VoIP, WhatsApp, firma electrónica de cotizaciones, app móvil (PWA), IA para resumir fichas y sugerir siguientes pasos.
 - **Centro de configuración** (`/configuracion`): estado del sistema (Mongo, SMTP, Google, registro), contadores y accesos a todas las secciones de administración y preferencias personales.

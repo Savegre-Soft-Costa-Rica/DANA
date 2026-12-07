@@ -42,6 +42,8 @@ public class MongoFixture : IDisposable
         services.AddSingleton<PermissionService>();
         services.AddSingleton<PipelineService>();
         services.AddSingleton<AutomationService>();
+        services.AddSingleton<SequenceService>();
+        services.AddHttpContextAccessor();
         services.AddSingleton<DealService>();
         services.AddSingleton<LeadService>();
         services.AddSingleton<TaskService>();

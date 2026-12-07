@@ -30,6 +30,12 @@ public class AutomationService
     /// <summary>Evalúa y ejecuta las automatizaciones que coincidan con el evento. Nunca lanza excepciones hacia el llamador.</summary>
     public async Task TriggerAsync(AutomationEvent ev)
     {
+        // Las secuencias de correo se detienen solas cuando el prospecto cambia a un estado de salida o la negociación se cierra.
+        if (ev.Type is TriggerTypes.StatusChanged or TriggerTypes.StageChanged)
+        {
+            try { var seqs = _sp.GetService<SequenceService>(); if (seqs is not null) await seqs.CheckExitAsync(ev.Item, ev.Actor ?? Actor); }
+            catch (Exception ex) { _logger.LogError(ex, "No se pudo revisar la salida de secuencias"); }
+        }
         if (Depth.Value >= 3) return; // evita bucles (una automatización que dispara otra que dispara la primera…)
         List<Automation> candidates;
         try
@@ -169,6 +175,18 @@ public class AutomationService
                 await LogAsync($"consultó al agente {agent.Name}");
                 break;
             }
+            case ActionTypes.EnrollSequence:
+            {
+                var r = await _sp.GetRequiredService<SequenceService>().EnrollAsync(action.Get("sequenceId"), entityType, item.Id!, Actor);
+                if (!r.Ok && r.Enrollment is null) await LogAsync(r.Message);
+                break;
+            }
+            case ActionTypes.StopSequences:
+            {
+                var n = await _sp.GetRequiredService<SequenceService>().StopForEntityAsync(entityType, item.Id!, $"automatización «{a.Name}»", Actor);
+                if (n > 0) await LogAsync($"detuvo {n} secuencia(s)");
+                break;
+            }
             case ActionTypes.Archive:
                 item.IsArchived = true;
                 await CrmEntities.PersistAsync(_sp, item);
@@ -188,7 +206,7 @@ public class AutomationService
         return spec;
     }
 
-    private async Task<string?> EmailForAsync(Entity item)
+    public async Task<string?> EmailForAsync(Entity item)
     {
         if (item is Deal d)
         {
@@ -199,20 +217,20 @@ public class AutomationService
         return CrmEntities.EmailOf(item);
     }
 
-    private async Task<EmailContext> ContextForAsync(Entity item)
+    public async Task<EmailContext> ContextForAsync(Entity item, string user = Actor)
     {
         switch (item)
         {
-            case Lead l: return new EmailContext(l.Name, l.LastName, l.CompanyName, l.Email, l.Title, Actor);
+            case Lead l: return new EmailContext(l.Name, l.LastName, l.CompanyName, l.Email, l.Title, user);
             case Contact c:
                 var co = c.CompanyId is null ? null : await _sp.GetRequiredService<IRepository<Company>>().GetByIdAsync(c.CompanyId);
-                return new EmailContext(c.Name, c.LastName, co?.Title, c.Email, c.FullName, Actor);
-            case Company k: return new EmailContext(null, null, k.Title, k.Email, k.Title, Actor);
+                return new EmailContext(c.Name, c.LastName, co?.Title, c.Email, c.FullName, user);
+            case Company k: return new EmailContext(null, null, k.Title, k.Email, k.Title, user);
             case Deal d:
                 var ct = d.ContactId is null ? null : await _sp.GetRequiredService<IRepository<Contact>>().GetByIdAsync(d.ContactId);
                 var cp = d.CompanyId is null ? null : await _sp.GetRequiredService<IRepository<Company>>().GetByIdAsync(d.CompanyId);
-                return new EmailContext(ct?.Name, ct?.LastName, cp?.Title, ct?.Email ?? cp?.Email, d.Title, Actor);
-            default: return new EmailContext(null, null, null, null, CrmEntities.TitleOf(item), Actor);
+                return new EmailContext(ct?.Name, ct?.LastName, cp?.Title, ct?.Email ?? cp?.Email, d.Title, user);
+            default: return new EmailContext(null, null, null, null, CrmEntities.TitleOf(item), user);
         }
     }
 

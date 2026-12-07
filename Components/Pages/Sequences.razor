@@ -1,0 +1,403 @@
+@page "/secuencias"
+@inject SequenceService Seqs
+@inject EmailService Email
+@inject UserService Users
+@inject LeadService Leads
+@inject CurrentUser Me
+@inject DialogService Dialogs
+@inject NavigationManager Nav
+
+<PageTitle>Dana · Secuencias de correo</PageTitle>
+
+<PageHeader Title="Secuencias de correo" Subtitle="Cadencias de seguimiento: Dana envía sola cada correo según los días de cada paso y saca al prospecto cuando responde o se califica.">
+    <Actions>
+        <span class="muted small align-self-center">SMTP: @(Email.IsConfigured ? $"configurado ({Email.From})" : "global no configurado · se usará el SMTP personal del remitente si lo tiene")</span>
+        <button class="btn-primary" @onclick="NewSequence">+ Nueva secuencia</button>
+    </Actions>
+</PageHeader>
+
+<div class="view-tabs mb-3">
+    <button class="view-tab @(_tab == "secuencias" ? "active" : "")" @onclick='() => _tab = "secuencias"'>📨 Secuencias</button>
+    <button class="view-tab @(_tab == "inscribir" ? "active" : "")" @onclick='() => _tab = "inscribir"'>➕ Inscribir prospectos</button>
+    <button class="view-tab @(_tab == "inscritos" ? "active" : "")" @onclick='() => _tab = "inscritos"'>👥 Inscritos (@_enrollments.Count(e => EnrollmentStatuses.IsOpen(e.Status)))</button>
+    <button class="view-tab @(_tab == "aprobar" ? "active" : "")" @onclick='() => _tab = "aprobar"'>✅ Por aprobar (@Pending.Count())</button>
+</div>
+
+@if (_msg is not null) { <div class="alert alert-info py-2 small">@_msg</div> }
+
+@if (_edit is not null)
+{
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>@(_edit.Id is null ? "Nueva secuencia" : _edit.Name)</span>
+            <span class="muted small">Marcadores: {{nombre}}, {{apellido}}, {{compañía}}, {{correo}}, {{titulo}}, {{usuario}}</span>
+        </div>
+        <div class="card-body">
+            @if (_err is not null) { <div class="alert alert-danger py-2 small">@_err</div> }
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label">Nombre *</label>
+                    <input class="form-control" placeholder="p. ej. Prospección sitios web" @bind="_edit.Name" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Descripción</label>
+                    <input class="form-control" @bind="_edit.Description" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">Enviar como</label>
+                    <select class="form-select" @bind="_edit.SendAs">
+                        <option value="">SMTP global de la empresa</option>
+                        @foreach (var u in _people) { <option value="@u">@u</option> }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">Ventana de envío (hora local)</label>
+                    <div class="d-flex gap-1 align-items-center">
+                        <input type="number" min="0" max="23" class="form-control" @bind="_edit.WindowStartHour" /> a
+                        <input type="number" min="1" max="24" class="form-control" @bind="_edit.WindowEndHour" />
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">Tope diario</label>
+                    <input type="number" min="0" class="form-control" @bind="_edit.DailyLimit" />
+                </div>
+                <div class="col-md-4 d-flex flex-column justify-content-end gap-1">
+                    <label class="small"><input type="checkbox" @bind="_edit.IsEnabled" /> Activa</label>
+                    <label class="small"><input type="checkbox" @bind="_edit.WeekdaysOnly" /> Solo de lunes a viernes</label>
+                    <label class="small"><input type="checkbox" @bind="_edit.RequireApproval" /> Pedir aprobación antes de cada correo</label>
+                </div>
+                <div class="col-12">
+                    <label class="form-label">Sale de la secuencia cuando el prospecto pasa a</label>
+                    <div class="d-flex flex-wrap gap-3">
+                        @foreach (var st in LeadStatuses.All)
+                        {
+                            <label class="small"><input type="checkbox" checked="@_edit.ExitLeadStatuses.Contains(st.Id)" @onchange="e => ToggleExit(st.Id, (bool)e.Value!)" /> @st.Name</label>
+                        }
+                        <label class="small"><input type="checkbox" @bind="_edit.ExitOnDealClosed" /> Negociación cerrada (ganada o perdida)</label>
+                    </div>
+                </div>
+            </div>
+
+            <h6 class="mt-4">Pasos</h6>
+            @for (var i = 0; i < _edit.Steps.Count; i++)
+            {
+                var step = _edit.Steps[i];
+                var n = i + 1;
+                <div class="card mb-2">
+                    <div class="card-body">
+                        <div class="d-flex gap-2 align-items-center mb-2 flex-wrap">
+                            <strong>Correo @n</strong>
+                            <span class="small">@(n == 1 ? "a los" : "esperar")</span>
+                            <input type="number" min="0" style="width:70px" class="form-control form-control-sm" @bind="step.DelayDays" />
+                            <span class="small">día(s) @(n == 1 ? "de la inscripción" : "tras el correo anterior")</span>
+                            <select class="form-select form-select-sm" style="max-width:280px" @bind="step.TemplateId">
+                                <option value="">Texto propio</option>
+                                @foreach (var t in _templates) { <option value="@t.Id">Plantilla: @t.Name</option> }
+                            </select>
+                            <span class="ms-auto d-flex gap-1">
+                                <button type="button" class="btn-ghost btn-sm" disabled="@(i == 0)" @onclick="() => Move(step, -1)">↑</button>
+                                <button type="button" class="btn-ghost btn-sm" disabled="@(i == _edit.Steps.Count - 1)" @onclick="() => Move(step, 1)">↓</button>
+                                <button type="button" class="btn-danger btn-sm" @onclick="() => _edit.Steps.Remove(step)">Quitar</button>
+                            </span>
+                        </div>
+                        @if (string.IsNullOrEmpty(step.TemplateId))
+                        {
+                            <input class="form-control mb-2" placeholder="Asunto" @bind="step.Subject" />
+                            <textarea class="form-control" rows="5" placeholder="Cuerpo del correo" @bind="step.Body"></textarea>
+                        }
+                    </div>
+                </div>
+            }
+            <button type="button" class="btn-ghost btn-sm" @onclick="AddStep">+ Agregar correo</button>
+        </div>
+        <div class="card-footer d-flex justify-content-between">
+            <span>
+                @if (_edit.Id is null && _edit.Steps.Count == 0)
+                {
+                    <button type="button" class="btn-ghost btn-sm" @onclick="UseStarter">Empezar desde la cadencia de ejemplo (3 correos)</button>
+                }
+            </span>
+            <span class="d-flex gap-2">
+                <button type="button" class="btn-secondary" @onclick="() => _edit = null">Cancelar</button>
+                <button type="button" class="btn-primary" @onclick="SaveAsync">Guardar</button>
+            </span>
+        </div>
+    </div>
+}
+
+@if (_tab == "secuencias")
+{
+    @if (_seqs is null) { <p class="muted">Cargando…</p> }
+    else if (_seqs.Count == 0 && _edit is null) { <div class="empty-state">Aún no hay secuencias. Cree la primera, por ejemplo «Prospección sitios web» con 3 correos a los 0, 3 y 7 días.</div> }
+    else
+    {
+        <div class="widgets">
+            @foreach (var s in _seqs)
+            {
+                var open = _enrollments.Count(e => e.SequenceId == s.Id && EnrollmentStatuses.IsOpen(e.Status));
+                <div class="widget w-6">
+                    <div class="widget-title">
+                        <span>📨 @s.Name @if (!s.IsEnabled) { <span class="badge-soft">pausada</span> }</span>
+                        <span class="d-flex gap-1">
+                            <button class="btn-secondary btn-sm" @onclick="() => Edit(s)">Editar</button>
+                            <button class="btn-danger btn-sm" @onclick="() => DeleteAsync(s)">Eliminar</button>
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(s.Description)) { <div class="small muted">@s.Description</div> }
+                    <div class="small mt-1">@s.Steps.Count correos · días @string.Join(" → ", Cumulative(s)) · @(s.RequireApproval ? "con aprobación" : "envío automático") · @(string.IsNullOrEmpty(s.SendAs) ? "SMTP global" : "como " + s.SendAs)</div>
+                    <div class="small muted">Activos: @open · Inscritos en total: @s.EnrolledCount · Correos enviados: @s.SentCount</div>
+                </div>
+            }
+        </div>
+    }
+}
+else if (_tab == "inscribir")
+{
+    <div class="card">
+        <div class="card-body">
+            <div class="d-flex gap-2 flex-wrap align-items-center mb-3">
+                <select class="form-select" style="max-width:280px" @bind="_enrollSeqId">
+                    <option value="">— secuencia —</option>
+                    @foreach (var s in _seqs ?? new()) { <option value="@s.Id">@s.Name (@s.Steps.Count correos)</option> }
+                </select>
+                <select class="form-select" style="max-width:200px" @bind="_leadStatus">
+                    <option value="">Todos los estados abiertos</option>
+                    @foreach (var st in LeadStatuses.All) { <option value="@st.Id">@st.Name</option> }
+                </select>
+                <input class="form-control" style="max-width:260px" placeholder="Buscar prospecto…" @bind="_leadQuery" @bind:event="oninput" />
+                <label class="small"><input type="checkbox" @bind="_onlyNotEnrolled" /> Solo los que no están en una secuencia</label>
+                <button class="btn-primary ms-auto" disabled="@(string.IsNullOrEmpty(_enrollSeqId) || _selected.Count == 0)" @onclick="EnrollSelectedAsync">Inscribir @_selected.Count</button>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                    <thead><tr><th><input type="checkbox" @onchange="e => SelectAll((bool)e.Value!)" /></th><th>Prospecto</th><th>Correo</th><th>Estado</th><th>Responsable</th><th>Secuencias</th></tr></thead>
+                    <tbody>
+                        @foreach (var l in FilteredLeads.Take(300))
+                        {
+                            var inSeq = _enrollments.Where(e => e.EntityType == "lead" && e.EntityId == l.Id && EnrollmentStatuses.IsOpen(e.Status)).Select(e => e.SequenceName).ToList();
+                            <tr>
+                                <td><input type="checkbox" disabled="@string.IsNullOrWhiteSpace(l.Email)" checked="@_selected.Contains(l.Id!)" @onchange="e => Toggle(l.Id!, (bool)e.Value!)" /></td>
+                                <td><a href="leads/@l.Id">@l.Title</a></td>
+                                <td>@(string.IsNullOrWhiteSpace(l.Email) ? "— sin correo —" : l.Email)</td>
+                                <td><span class="badge-pill" style="background:@LeadStatuses.Get(l.Status).Color">@LeadStatuses.Get(l.Status).Name</span></td>
+                                <td>@l.AssignedTo</td>
+                                <td class="small">@string.Join(", ", inSeq)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="small muted">También puede inscribir con una automatización («Inscribir en una secuencia de correos») o pidiéndoselo a un agente de IA (herramienta secuencia_inscribir).</div>
+        </div>
+    </div>
+}
+else if (_tab == "inscritos")
+{
+    <div class="d-flex gap-2 mb-2">
+        <select class="form-select" style="max-width:280px" @bind="_filterSeq">
+            <option value="">Todas las secuencias</option>
+            @foreach (var s in _seqs ?? new()) { <option value="@s.Id">@s.Name</option> }
+        </select>
+        <select class="form-select" style="max-width:200px" @bind="_filterStatus">
+            <option value="open">Abiertas</option>
+            <option value="">Todas</option>
+            @foreach (var st in EnrollmentStatuses.All) { <option value="@st.Id">@st.Name</option> }
+        </select>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead><tr><th>Registro</th><th>Secuencia</th><th>Estado</th><th>Paso</th><th>Próximo envío</th><th>Último envío</th><th>Nota</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var e in FilteredEnrollments)
+                {
+                    var st = EnrollmentStatuses.Get(e.Status);
+                    var total = _seqs?.FirstOrDefault(s => s.Id == e.SequenceId)?.Steps.Count ?? 0;
+                    <tr>
+                        <td><a href="@CrmEntities.LinkOf(e.EntityType, e.EntityId)">@e.EntityTitle</a><div class="small muted">@e.Email</div></td>
+                        <td>@e.SequenceName</td>
+                        <td><span class="badge-pill" style="background:@st.Color">@st.Name</span></td>
+                        <td>@Math.Min(e.StepIndex + 1, Math.Max(total, 1)) / @total</td>
+                        <td>@Local(e.NextRunAt)</td>
+                        <td>@Local(e.LastSentAt)</td>
+                        <td class="small muted">@(e.StopReason ?? e.LastError)</td>
+                        <td class="text-nowrap">
+                            @if (e.Status == EnrollmentStatuses.Active) { <button class="btn-ghost btn-sm" @onclick="() => RunAsync(() => Seqs.PauseAsync(e))">Pausar</button> }
+                            @if (e.Status == EnrollmentStatuses.Paused) { <button class="btn-ghost btn-sm" @onclick="() => RunAsync(() => Seqs.ResumeAsync(e))">Reanudar</button> }
+                            @if (EnrollmentStatuses.IsOpen(e.Status)) { <button class="btn-danger btn-sm" @onclick="() => StopAsync(e)">Detener</button> }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+else if (_tab == "aprobar")
+{
+    @if (!Pending.Any()) { <div class="empty-state">No hay correos pendientes de aprobación.</div> }
+    @foreach (var e in Pending)
+    {
+        <div class="card mb-2">
+            <div class="card-header d-flex justify-content-between">
+                <span><a href="@CrmEntities.LinkOf(e.EntityType, e.EntityId)">@e.EntityTitle</a> · @e.Email</span>
+                <span class="muted small">@e.SequenceName · correo @(e.StepIndex + 1)</span>
+            </div>
+            <div class="card-body">
+                <input class="form-control mb-2" @bind="e.PendingSubject" />
+                <textarea class="form-control" rows="6" @bind="e.PendingBody"></textarea>
+                @if (e.LastError is not null) { <div class="small text-danger mt-1">@e.LastError</div> }
+            </div>
+            <div class="card-footer d-flex gap-2 justify-content-end">
+                <button class="btn-danger btn-sm" @onclick="() => StopAsync(e)">Detener secuencia</button>
+                <button class="btn-secondary btn-sm" @onclick="() => SkipAsync(e)">Omitir este correo</button>
+                <button class="btn-primary btn-sm" @onclick="() => ApproveAsync(e)">Aprobar y enviar</button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+
+    private string _tab = "secuencias";
+    private List<Sequence>? _seqs;
+    private List<SequenceEnrollment> _enrollments = new();
+    private List<EmailTemplate> _templates = new();
+    private List<string> _people = new();
+    private List<Lead> _leads = new();
+    private Sequence? _edit;
+    private string? _err, _msg;
+    private string _me = "";
+    private TimeZoneInfo _tz = TimeZoneInfo.Utc;
+
+    private string _enrollSeqId = "", _leadStatus = "", _leadQuery = "";
+    private bool _onlyNotEnrolled = true;
+    private readonly HashSet<string> _selected = new();
+    private string _filterSeq = "", _filterStatus = "open";
+
+    [Inject] private SettingsService Settings { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrEmpty(Tab)) _tab = Tab;
+        _me = await Me.NameAsync();
+        _templates = await Email.GetTemplatesAsync();
+        _people = (await Users.GetAllAsync()).Where(u => u.IsActive).Select(u => u.Name).OrderBy(n => n).ToList();
+        _tz = Dana.Services.Ai.RoutineScheduler.Zone((await Settings.GetAsync()).Ai.TimeZoneId);
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _seqs = await Seqs.GetAllAsync();
+        _enrollments = (await Seqs.GetEnrollmentsAsync()).OrderByDescending(e => e.UpdatedAt).ToList();
+        _leads = (await Leads.GetAllAsync()).Where(l => !l.IsArchived).ToList();
+    }
+
+    private IEnumerable<SequenceEnrollment> Pending => _enrollments.Where(e => e.Status == EnrollmentStatuses.PendingApproval);
+
+    private IEnumerable<SequenceEnrollment> FilteredEnrollments => _enrollments
+        .Where(e => _filterSeq == "" || e.SequenceId == _filterSeq)
+        .Where(e => _filterStatus == "" || (_filterStatus == "open" ? EnrollmentStatuses.IsOpen(e.Status) : e.Status == _filterStatus));
+
+    private IEnumerable<Lead> FilteredLeads => _leads
+        .Where(l => _leadStatus == "" ? !LeadStatuses.Get(l.Status).IsFinal : l.Status == _leadStatus)
+        .Where(l => string.IsNullOrWhiteSpace(_leadQuery) || $"{l.Title} {l.FullName} {l.CompanyName} {l.Email}".Contains(_leadQuery, StringComparison.OrdinalIgnoreCase))
+        .Where(l => !_onlyNotEnrolled || !_enrollments.Any(e => e.EntityType == "lead" && e.EntityId == l.Id && EnrollmentStatuses.IsOpen(e.Status)))
+        .OrderByDescending(l => l.CreatedAt);
+
+    private static IEnumerable<int> Cumulative(Sequence s) { var acc = 0; foreach (var st in s.Steps) { acc += st.DelayDays; yield return acc; } }
+
+    private string Local(DateTime? utc) => utc is null ? "—" : TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc), _tz).ToString("dd/MM HH:mm");
+
+    private void NewSequence() { _edit = new Sequence(); _err = null; _tab = "secuencias"; }
+    private void Edit(Sequence s) { _edit = s; _err = null; }
+
+    private void AddStep() => _edit!.Steps.Add(new SequenceStep { DelayDays = _edit.Steps.Count == 0 ? 0 : 3 });
+
+    private void Move(SequenceStep step, int delta)
+    {
+        var i = _edit!.Steps.IndexOf(step); var j = i + delta;
+        if (j < 0 || j >= _edit.Steps.Count) return;
+        _edit.Steps.RemoveAt(i); _edit.Steps.Insert(j, step);
+    }
+
+    private void ToggleExit(string status, bool on)
+    {
+        _edit!.ExitLeadStatuses.Remove(status);
+        if (on) _edit.ExitLeadStatuses.Add(status);
+    }
+
+    private void UseStarter()
+    {
+        _edit!.Name = string.IsNullOrWhiteSpace(_edit.Name) ? "Prospección · primer contacto" : _edit.Name;
+        _edit.Steps =
+        [
+            new() { DelayDays = 0, Subject = "{{nombre}}, una idea para {{compañía}}",
+                Body = "Hola {{nombre}},\n\nLe escribo porque ayudamos a empresas como {{compañía}} a conseguir más clientes con sitios web, marketing digital y sistemas a la medida.\n\n¿Le parece si conversamos 15 minutos esta semana para ver si podemos aportarle algo?\n\nSaludos,\n{{usuario}}" },
+            new() { DelayDays = 3, Subject = "Re: una idea para {{compañía}}",
+                Body = "Hola {{nombre}},\n\nSolo quería asegurarme de que vio mi correo anterior. Si le interesa, con gusto le envío un par de ejemplos de trabajos recientes.\n\nSaludos,\n{{usuario}}" },
+            new() { DelayDays = 7, Subject = "¿Cierro el tema, {{nombre}}?",
+                Body = "Hola {{nombre}},\n\nNo quiero llenarle la bandeja de entrada, así que este será mi último correo. Si más adelante {{compañía}} necesita apoyo con su presencia digital, aquí estaré.\n\nSaludos,\n{{usuario}}" },
+        ];
+    }
+
+    private async Task SaveAsync()
+    {
+        _err = null;
+        if (string.IsNullOrWhiteSpace(_edit!.Name)) { _err = "Indique un nombre."; return; }
+        if (_edit.Steps.Count == 0) { _err = "Agregue al menos un correo."; return; }
+        if (_edit.Steps.Any(s => string.IsNullOrEmpty(s.TemplateId) && string.IsNullOrWhiteSpace(s.Subject))) { _err = "Cada correo con texto propio necesita asunto."; return; }
+        if (_edit.WindowEndHour <= _edit.WindowStartHour) { _err = "La hora final de la ventana debe ser mayor que la inicial."; return; }
+        _edit.SendAs = string.IsNullOrWhiteSpace(_edit.SendAs) ? null : _edit.SendAs;
+        await Seqs.SaveAsync(_edit);
+        _edit = null;
+        await ReloadAsync();
+    }
+
+    private async Task DeleteAsync(Sequence s)
+    {
+        if (!await Dialogs.ConfirmAsync($"¿Eliminar la secuencia \"{s.Name}\"? Se detendrán sus inscripciones abiertas.")) return;
+        await Seqs.DeleteAsync(s.Id!, _me);
+        if (_edit?.Id == s.Id) _edit = null;
+        await ReloadAsync();
+    }
+
+    private void Toggle(string id, bool on) { if (on) _selected.Add(id); else _selected.Remove(id); }
+
+    private void SelectAll(bool on)
+    {
+        _selected.Clear();
+        if (on) foreach (var l in FilteredLeads.Take(300).Where(l => !string.IsNullOrWhiteSpace(l.Email))) _selected.Add(l.Id!);
+    }
+
+    private async Task EnrollSelectedAsync()
+    {
+        int ok = 0; var problems = new List<string>();
+        foreach (var id in _selected.ToList())
+        {
+            var r = await Seqs.EnrollAsync(_enrollSeqId, "lead", id, _me);
+            if (r.Ok) ok++; else problems.Add(r.Message);
+        }
+        _selected.Clear();
+        _msg = $"{ok} prospecto(s) inscrito(s)." + (problems.Count > 0 ? " " + string.Join(" ", problems.Take(5)) : "");
+        await ReloadAsync();
+    }
+
+    private async Task RunAsync(Func<Task> action) { await action(); await ReloadAsync(); }
+
+    private async Task StopAsync(SequenceEnrollment e)
+    {
+        if (!await Dialogs.ConfirmAsync($"¿Sacar a \"{e.EntityTitle}\" de la secuencia?")) return;
+        await Seqs.StopAsync(e, "detenida por " + _me, _me);
+        await ReloadAsync();
+    }
+
+    private async Task SkipAsync(SequenceEnrollment e) { await Seqs.SkipAsync(e, _me); await ReloadAsync(); }
+
+    private async Task ApproveAsync(SequenceEnrollment e)
+    {
+        var (ok, error) = await Seqs.ApproveAsync(e, e.PendingSubject, e.PendingBody, _me);
+        _msg = ok ? $"Correo enviado a {e.Email}." : $"No se envió: {error}";
+        await ReloadAsync();
+    }
+}

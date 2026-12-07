@@ -69,6 +69,9 @@ builder.Services.AddHttpClient("telegram", c =>
 builder.Services.AddSingleton<TelegramService>();
 builder.Services.AddHostedService<TelegramPollingWorker>();
 builder.Services.AddSingleton<AutomationService>();
+// Secuencias de seguimiento por correo (cadencias) y su worker de envío.
+builder.Services.AddSingleton<SequenceService>();
+builder.Services.AddHostedService<SequenceWorker>();
 builder.Services.AddSingleton<InboundLeadService>();
 builder.Services.AddSingleton<ReportService>();
 builder.Services.AddSingleton<LeadFormService>();
