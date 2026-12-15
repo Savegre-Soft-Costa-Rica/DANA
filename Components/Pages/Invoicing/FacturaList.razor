@@ -110,7 +110,7 @@ else
                     var st = InvoiceStatuses.Get(inv.Status);
                     var pay = _links.FirstOrDefault(p => p.InvoiceId == inv.Id);
                     <tr>
-                        <td class="small">@inv.Date.ToLocalTime().ToString("dd/MM/yyyy")</td>
+                        <td class="small">@AccountingDates.Day(inv.Date).ToString("dd/MM/yyyy")</td>
                         <td>@inv.ReceiverName @if (inv.Kind == "credit") { <span class="badge-soft">NC</span> }<div class="small muted">@inv.ReceiverId</div></td>
                         <td class="text-end text-nowrap">@inv.Total.ToString("N2") @inv.Currency</td>
                         <td><Badge Text="@st.Label" Color="@st.Color" /></td>

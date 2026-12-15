@@ -37,6 +37,9 @@
                 <div class="col-md-6"><label class="form-label">Descripción / glosa *</label><input class="form-control" @bind="_edit.Description" /></div>
                 <div class="col-md-3"><label class="form-label">Referencia</label><input class="form-control" @bind="_edit.Reference" placeholder="Factura, cheque…" /></div>
             </div>
+            <div class="mb-3">
+                <MonedaAsiento Entry="_edit!" Local="_local" />
+            </div>
 
             <table class="table table-sm align-middle">
                 <thead><tr><th style="width:38%">Cuenta</th><th>Detalle</th><th class="text-end" style="width:130px">Débito</th><th class="text-end" style="width:130px">Crédito</th><th></th></tr></thead>
@@ -79,7 +82,7 @@
             </div>
         </div>
         <div class="card-footer d-flex justify-content-between">
-            <button class="btn-secondary" @onclick="() => _edit = null">Cerrar</button>
+            <button class="btn-secondary" @onclick="CloseEditor">Cerrar</button>
             <span class="d-flex gap-2">
                 <button class="btn-secondary" @onclick="SaveDraftAsync">Guardar borrador</button>
                 <button class="btn-primary" @onclick="PostAsync">Registrar asiento</button>
@@ -99,8 +102,8 @@ else if (_entries.Count > 0)
             <div class="jd-stat-lbl">Registrados</div>
         </div>
         <div class="jd-stat">
-            <div class="jd-stat-val jd-amt">@PostedTotal.ToString("N2") <small class="muted" style="font-size:.7rem">CRC</small></div>
-            <div class="jd-stat-lbl">Total registrado</div>
+            <div class="jd-stat-val jd-amt">@PostedTotal.ToString("N2") <small class="muted" style="font-size:.7rem">@_local</small></div>
+            <div class="jd-stat-lbl">Total registrado (moneda local)</div>
         </div>
         <div class="jd-stat muted-stat">
             <div class="jd-stat-val">@CountOf("draft")</div>
@@ -145,11 +148,22 @@ else if (_entries.Count > 0)
                     var isOpen = _expanded == e.Id;
                     <tr>
                         <td class="small muted">@(e.Number > 0 ? e.Number.ToString() : "—")</td>
-                        <td class="small text-nowrap">@e.Date.ToLocalTime().ToString("dd/MM/yyyy")</td>
+                        <td class="small text-nowrap">@AccountingDates.Day(e.Date).ToString("dd/MM/yyyy")</td>
                         <td>@e.Description</td>
                         <td class="small muted">@e.Reference</td>
-                        <td class="text-end jd-amt">@e.TotalDebit.ToString("N2") <small class="muted">@e.Currency</small></td>
-                        <td><Badge Text="@st.Label" Color="@st.Color" /></td>
+                        <td class="text-end jd-amt">
+                            @e.TotalDebit.ToString("N2") <small class="muted">@e.Currency</small>
+                            @if (e.Status == "posted" && IsForeign(e))
+                            {
+                                @if (e.ExchangeRate is null) { <div class="small text-danger">Sin tipo de cambio: no suma en saldos</div> }
+                                else { <div class="small muted">≈ @LocalTotal(e).ToString("N2") @_local</div> }
+                            }
+                        </td>
+                        <td>
+                            <Badge Text="@st.Label" Color="@st.Color" />
+                            @if (e.IsReversed) { <Badge Text="Revertido" Color="#fdab3d" /> }
+                            @if (e.Source == "reversal") { <Badge Text="@ReversalLabel(e)" Color="#a25ddc" /> }
+                        </td>
                         <td>
                             <div class="jd-actions">
                                 <button class="btn-secondary btn-sm" title="@(e.Status == "draft" && _isAdmin ? "Editar borrador" : isOpen ? "Ocultar detalle" : "Ver detalle")" @onclick="() => View(e)">
@@ -157,7 +171,7 @@ else if (_entries.Count > 0)
                                 </button>
                                 @if (_isAdmin)
                                 {
-                                    @if (e.Status == "posted") { <button class="btn-secondary btn-sm" title="Anular (reversa auditable)" @onclick="() => VoidAsync(e)">Anular</button> }
+                                    @if (e.Status == "posted" && !e.IsReversed && e.Source != "reversal") { <button class="btn-secondary btn-sm" title="Revertir con un asiento contrario (queda auditable)" @onclick="() => StartReversalAsync(e)">Revertir</button> }
                                     @if (e.Status == "draft")
                                     {
                                         <button class="icon-btn jd-del" title="Eliminar borrador" @onclick="() => DeleteAsync(e)">
@@ -168,6 +182,22 @@ else if (_entries.Count > 0)
                             </div>
                         </td>
                     </tr>
+                    @if (_revId == e.Id)
+                    {
+                        <tr class="jd-detail"><td></td><td colspan="6">
+                            <div class="d-flex flex-wrap align-items-end gap-2">
+                                <div>
+                                    <label class="form-label small mb-1">Fecha de la reversión</label>
+                                    <input type="date" class="form-control form-control-sm" min="@RevMin(e)" @bind="_revDate" />
+                                </div>
+                                <span class="muted small">Se crea un asiento con débitos y créditos cambiados. Ambos quedan registrados y se compensan.</span>
+                                <span class="ms-auto d-flex gap-2">
+                                    <button class="btn-secondary btn-sm" @onclick="CancelReversal">Cancelar</button>
+                                    <button class="btn-primary btn-sm" @onclick="() => ConfirmReversalAsync(e)">Confirmar reversión</button>
+                                </span>
+                            </div>
+                        </td></tr>
+                    }
                     @if (isOpen)
                     {
                         <tr class="jd-detail"><td></td><td colspan="6">
@@ -209,6 +239,9 @@ else if (_entries.Count > 0)
     private string? _msg, _err;
     private bool _isAdmin;
     private AccountingActor _actor = new("", false);
+    private string _local = "CRC";
+    private string? _revId;
+    private DateTime? _revDate;
 
     // Filtros
     private string _q = "";
@@ -217,20 +250,32 @@ else if (_entries.Count > 0)
 
     private List<JournalEntry> _filtered => (_entries ?? new())
         .Where(e => _statusFilter == "" || e.Status == _statusFilter)
-        .Where(e => _from is null || e.Date.Date >= _from.Value.Date)
-        .Where(e => _to is null || e.Date.Date <= _to.Value.Date)
+        .Where(e => _from is null || AccountingDates.Day(e.Date) >= AccountingDates.Day(_from.Value))
+        .Where(e => _to is null || AccountingDates.Day(e.Date) <= AccountingDates.Day(_to.Value))
         .Where(e => string.IsNullOrWhiteSpace(_q)
             || (e.Description ?? "").Contains(_q, StringComparison.OrdinalIgnoreCase)
             || (e.Reference ?? "").Contains(_q, StringComparison.OrdinalIgnoreCase)
             || e.Number.ToString().Contains(_q))
-        .OrderByDescending(e => e.Date).ThenByDescending(e => e.Number)
+        .OrderByDescending(e => AccountingDates.Day(e.Date)).ThenByDescending(e => e.Number)
         .ToList();
 
     private bool AnyFilter => !string.IsNullOrWhiteSpace(_q) || _statusFilter != "" || _from is not null || _to is not null;
     private void ClearFilters() { _q = ""; _statusFilter = ""; _from = _to = null; }
 
     private int CountOf(string status) => _entries?.Count(e => e.Status == status) ?? 0;
-    private decimal PostedTotal => _entries?.Where(e => e.Status == "posted").Sum(e => e.TotalDebit) ?? 0;
+    private decimal PostedTotal => _entries?.Where(e => e.Status == "posted").Sum(e => LocalTotal(e)) ?? 0;
+
+    /// <summary>Débitos de un asiento en moneda local; un asiento en moneda extranjera sin tipo de cambio aporta 0 (no suma en saldos).</summary>
+    private decimal LocalTotal(JournalEntry e) => e.Lines.Sum(l => AccountingService.Local(e, l, _local)?.Debit ?? 0);
+    private bool IsForeign(JournalEntry e) => !string.Equals(e.Currency, _local, StringComparison.OrdinalIgnoreCase);
+
+    private string ReversalLabel(JournalEntry e)
+    {
+        var original = _entries?.FirstOrDefault(x => x.Id == e.ReversalOfId);
+        return original is not null && original.Number > 0 ? $"Reversión de N.º {original.Number}" : "Reversión";
+    }
+
+    private static string RevMin(JournalEntry e) => AccountingDates.Day(e.Date).ToString("yyyy-MM-dd");
     private string AccColor(string code)
     {
         var a = _postable.FirstOrDefault(x => x.Code == code);
@@ -248,13 +293,15 @@ else if (_entries.Count > 0)
     {
         _entries = await Accounting.GetEntriesAsync();
         _postable = await Accounting.GetPostableAsync();
+        _local = await Accounting.LocalCurrencyAsync();
     }
 
     private void NewEntry()
     {
         _err = _msg = null;
         _wizard = false;
-        _edit = new JournalEntry { Lines = { new JournalLine(), new JournalLine() } };
+        _revId = null;
+        _edit = new JournalEntry { Currency = _local, Lines = { new JournalLine(), new JournalLine() } };
     }
 
     private void StartWizard()
@@ -274,7 +321,13 @@ else if (_entries.Count > 0)
     private void View(JournalEntry e)
     {
         _err = _msg = null;
-        if (e.Status == "draft" && _isAdmin) _edit = e;
+        _revId = null;
+        if (e.Status == "draft" && _isAdmin)
+        {
+            // Día contable: un borrador guardado con hora no debe cambiar de día al editarlo.
+            _edit = e;
+            _edit.Date = AccountingDates.Day(e.Date);
+        }
         else _expanded = _expanded == e.Id ? null : e.Id;
     }
 
@@ -290,19 +343,44 @@ else if (_entries.Count > 0)
     {
         var val = AccountingService.Validate(_edit!);
         if (val is not null) { _err = val; return; }
-        var (ok, _) = await Accounting.SaveDraftAsync(_edit!, _actor);
-        if (!ok) { _err = "No se pudo guardar antes de registrar."; return; }
+        var (ok, saveError) = await Accounting.SaveDraftAsync(_edit!, _actor);
+        if (!ok) { _err = saveError; return; }
         var (pok, perror) = await Accounting.PostAsync(_edit!.Id!, _actor);
         if (!pok) { _err = perror; await LoadAsync(); return; }
         _msg = "Asiento registrado."; _err = null; _edit = null;
         await LoadAsync();
     }
 
-    private async Task VoidAsync(JournalEntry e)
+    private async Task CloseEditor()
     {
-        if (!await Dialogs.ConfirmAsync($"¿Anular el asiento N.º {e.Number}? Dejará de contar en los saldos.")) return;
-        var (ok, error) = await Accounting.VoidAsync(e.Id!, _actor);
-        _err = ok ? null : error; _msg = ok ? "Asiento anulado." : null;
+        _edit = null;
+        await LoadAsync(); // descarta lo escrito en el borrador sin guardar
+    }
+
+    /// <summary>Abre el panel de reversión con la fecha que usaría el servicio: la del asiento si su periodo está abierto; si no, hoy (o la del asiento si hoy es anterior).</summary>
+    private async Task StartReversalAsync(JournalEntry e)
+    {
+        _err = _msg = null;
+        var origen = AccountingDates.Day(e.Date);
+        var hoy = AccountingDates.Today();
+        var abierto = await Accounting.PeriodStatusAsync(origen) == PeriodStatuses.Open;
+        _revDate = abierto ? origen : (hoy < origen ? origen : hoy);
+        _revId = e.Id;
+    }
+
+    private void CancelReversal()
+    {
+        _revId = null;
+        _revDate = null;
+    }
+
+    private async Task ConfirmReversalAsync(JournalEntry e)
+    {
+        var (ok, error, _) = await Accounting.ReverseAsync(e.Id!, _revDate, _actor);
+        if (!ok) { _err = error; return; }
+        _revId = null;
+        _revDate = null;
+        _msg = $"Asiento N.º {e.Number} revertido: la reversión quedó registrada."; _err = null;
         await LoadAsync();
     }
 

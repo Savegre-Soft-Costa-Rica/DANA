@@ -4,7 +4,7 @@
 
 <PageTitle>Dana · Libro mayor</PageTitle>
 
-<PageHeader Title="Libro mayor" Subtitle="Movimientos y saldo acumulado de cada cuenta (asientos registrados).">
+<PageHeader Title="Libro mayor" Subtitle="@_subtitulo">
     <Actions>
         <select class="form-select mw-filter" @onchange="OnPickAccount">
             <option value="">Seleccione una cuenta…</option>
@@ -12,6 +12,14 @@
         </select>
     </Actions>
 </PageHeader>
+
+@if (_excluidos > 0)
+{
+    <div class="alert alert-warning py-2 small">
+        @_excluidos asiento(s) en moneda extranjera no tienen tipo de cambio y no aparecen en este mayor.
+        <a href="contabilidad/pendientes#sin-tipo-cambio">Complételos aquí</a>.
+    </div>
+}
 
 @if (_postable.Count == 0)
 {
@@ -35,16 +43,17 @@ else
             else
             {
                 <table class="table table-sm table-hover align-middle mb-0">
-                    <thead><tr><th style="width:70px">N.º</th><th>Fecha</th><th>Descripción</th><th class="text-end">Débito</th><th class="text-end">Crédito</th><th class="text-end">Saldo</th></tr></thead>
+                    <thead><tr><th style="width:70px">N.º</th><th>Fecha</th><th>Descripción</th><th class="text-end">Débito (@_local)</th><th class="text-end">Crédito (@_local)</th><th class="text-end">Saldo (@_local)</th></tr></thead>
                     <tbody>
                         @foreach (var r in _rows)
                         {
+                            var loc = Loc(r);
                             <tr>
                                 <td class="small">@r.Entry.Number</td>
-                                <td class="small text-nowrap">@r.Entry.Date.ToLocalTime().ToString("dd/MM/yyyy")</td>
+                                <td class="small text-nowrap">@AccountingDates.Day(r.Entry.Date).ToString("dd/MM/yyyy")</td>
                                 <td class="small">@r.Entry.Description @if (!string.IsNullOrWhiteSpace(r.Line.Description)) { <span class="muted">· @r.Line.Description</span> }</td>
-                                <td class="text-end">@(r.Line.Debit != 0 ? r.Line.Debit.ToString("N2") : "")</td>
-                                <td class="text-end">@(r.Line.Credit != 0 ? r.Line.Credit.ToString("N2") : "")</td>
+                                <td class="text-end">@(loc.Debit != 0 ? loc.Debit.ToString("N2") : "")</td>
+                                <td class="text-end">@(loc.Credit != 0 ? loc.Credit.ToString("N2") : "")</td>
                                 <td class="text-end fw-semibold">@r.Running.ToString("N2")</td>
                             </tr>
                         }
@@ -52,8 +61,8 @@ else
                     <tfoot>
                         <tr class="fw-semibold">
                             <td colspan="3" class="text-end">Totales</td>
-                            <td class="text-end">@_rows.Sum(r => r.Line.Debit).ToString("N2")</td>
-                            <td class="text-end">@_rows.Sum(r => r.Line.Credit).ToString("N2")</td>
+                            <td class="text-end">@_rows.Sum(r => Loc(r).Debit).ToString("N2")</td>
+                            <td class="text-end">@_rows.Sum(r => Loc(r).Credit).ToString("N2")</td>
                             <td class="text-end">@(_rows.Count > 0 ? _rows[^1].Running.ToString("N2") : "0.00")</td>
                         </tr>
                     </tfoot>
@@ -67,12 +76,25 @@ else
     private List<Account> _postable = new();
     private List<LedgerRow> _rows = new();
     private string? _code;
+    private string _local = "CRC";
+    private int _excluidos;
 
-    protected override async Task OnInitializedAsync() => _postable = await Accounting.GetPostableAsync();
+    private string _subtitulo => $"Movimientos y saldo acumulado de cada cuenta (asientos registrados). Importes en {_local}.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _postable = await Accounting.GetPostableAsync();
+        _local = await Accounting.LocalCurrencyAsync();
+        _excluidos = (await Accounting.EntriesMissingRateAsync()).Count;
+    }
+
+    /// <summary>Importes de una línea en moneda local, como los suman los reportes.</summary>
+    private (decimal Debit, decimal Credit) Loc(LedgerRow r) => AccountingService.Local(r.Entry, r.Line, _local) ?? (0m, 0m);
 
     private async Task OnPickAccount(ChangeEventArgs e)
     {
         _code = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString();
         _rows = _code is null ? new() : await Accounting.LedgerAsync(_code);
+        _excluidos = (await Accounting.EntriesMissingRateAsync()).Count;
     }
 }

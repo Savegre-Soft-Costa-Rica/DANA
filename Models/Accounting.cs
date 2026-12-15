@@ -1,3 +1,5 @@
+using Dana.Services.Accounting;
+
 namespace Dana.Models;
 
 /// <summary>Clasificación de una cuenta del plan contable.</summary>
@@ -60,8 +62,12 @@ public class JournalLine
     public string AccountCode { get; set; } = "";
     public string AccountName { get; set; } = "";
     public string? Description { get; set; }
+    /// <summary>Importe en la moneda del asiento.</summary>
     public decimal Debit { get; set; }
     public decimal Credit { get; set; }
+    /// <summary>Importe en la moneda local (Accounting.LocalCurrency); lo que suman los reportes.</summary>
+    public decimal LocalDebit { get; set; }
+    public decimal LocalCredit { get; set; }
 
     public bool HasMovement => Debit != 0 || Credit != 0;
 }
@@ -71,16 +77,25 @@ public class JournalEntry : Entity
 {
     /// <summary>Consecutivo del asiento; se asigna al registrar (0 mientras es borrador).</summary>
     public int Number { get; set; }
-    public DateTime Date { get; set; } = DateTime.UtcNow.Date;
+    /// <summary>Día contable (medianoche UTC, ver AccountingDates).</summary>
+    public DateTime Date { get; set; } = AccountingDates.Today();
     public string Description { get; set; } = "";
     /// <summary>Referencia libre: n.º de factura, cheque, documento, etc.</summary>
     public string? Reference { get; set; }
     public string Status { get; set; } = "draft";
     public string Currency { get; set; } = "CRC";
+    /// <summary>Moneda local por 1 unidad de <see cref="Currency"/>; 1 si es la local. Null en asientos antiguos sin importes locales.</summary>
+    public decimal? ExchangeRate { get; set; }
 
-    /// <summary>Origen del asiento: "manual", "invoice", etc.</summary>
+    /// <summary>Origen del asiento: "manual", "invoice", "payment", "reversal".</summary>
     public string Source { get; set; } = "manual";
     public string? SourceId { get; set; }
+
+    /// <summary>Este asiento fue revertido por otro (ver ReversedById). Sigue registrado; los dos suman y se compensan.</summary>
+    public bool IsReversed { get; set; }
+    public string? ReversedById { get; set; }
+    /// <summary>Si este asiento es una reversión: id del asiento que revierte.</summary>
+    public string? ReversalOfId { get; set; }
 
     public List<JournalLine> Lines { get; set; } = new();
 
@@ -105,6 +120,8 @@ public class AccountingSettings
 {
     /// <summary>Si está activo, las facturas aceptadas y los pagos generan asientos automáticamente.</summary>
     public bool AutoPost { get; set; }
+    /// <summary>Moneda de los estados financieros. Los importes de otras monedas se convierten con el tipo de cambio del asiento.</summary>
+    public string LocalCurrency { get; set; } = "CRC";
     public string CashAccount { get; set; } = "1-01-01";        // Caja
     public string BankAccount { get; set; } = "1-01-02";        // Bancos
     public string ReceivableAccount { get; set; } = "1-01-03";  // Cuentas por cobrar
@@ -120,3 +137,26 @@ public record AgingRow(string Party, string? CompanyId, decimal Current, decimal
 
 /// <summary>Documento que debería tener asiento y no lo tiene: <c>Kind</c> es "invoice" (factura o nota aceptada) o "payment" (pago cobrado).</summary>
 public record PendingPosting(string Kind, string Id, DateTime Date, string Description, decimal Amount, string Currency);
+
+public static class PeriodStatuses
+{
+    public const string Open = "open";
+    public const string Restricted = "restricted";
+    public const string Locked = "locked";
+    public static readonly (string Id, string Label, string Color)[] All =
+    [
+        (Open, "Abierto", "#00c875"), (Restricted, "Restringido", "#fdab3d"), (Locked, "Bloqueado", "#e2445c"),
+    ];
+    public static (string Id, string Label, string Color) Get(string id) => All.FirstOrDefault(s => s.Id == id, All[0]);
+}
+
+/// <summary>Estado de un mes contable. Un mes sin documento está abierto.</summary>
+public class AccountingPeriod : Entity
+{
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public string Status { get; set; } = PeriodStatuses.Open;
+}
+
+/// <summary>Resumen de un mes para la pantalla de periodos.</summary>
+public record AccountingPeriodInfo(int Year, int Month, string Status, int Registered, int Drafts);

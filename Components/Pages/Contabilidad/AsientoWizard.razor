@@ -43,6 +43,9 @@
                     <input class="form-control" @bind="_e.Reference" placeholder="Factura, cheque…" />
                 </div>
             </div>
+            <div class="mt-3">
+                <MonedaAsiento Entry="_e" Local="_local" />
+            </div>
         }
 
         @* ---------- Paso 2: Movimientos ---------- *@
@@ -98,7 +101,8 @@
         {
             <p class="muted small mb-3">Revise antes de registrar. Un asiento <strong>registrado</strong> ya cuenta en los saldos; si se equivoca, deberá anularlo.</p>
             <dl class="row mb-3 small">
-                <dt class="col-sm-3">Fecha</dt><dd class="col-sm-9">@_e.Date.ToLocalTime().ToString("dd/MM/yyyy")</dd>
+                <dt class="col-sm-3">Fecha</dt><dd class="col-sm-9">@AccountingDates.Day(_e.Date).ToString("dd/MM/yyyy")</dd>
+                <dt class="col-sm-3">Moneda</dt><dd class="col-sm-9">@_e.Currency@(_e.ExchangeRate is decimal tc ? $" · tipo de cambio {tc:0.#####} {_local} por 1 {_e.Currency}" : "")</dd>
                 <dt class="col-sm-3">Descripción</dt><dd class="col-sm-9">@_e.Description</dd>
                 @if (!string.IsNullOrWhiteSpace(_e.Reference)) { <dt class="col-sm-3">Referencia</dt><dd class="col-sm-9">@_e.Reference</dd> }
             </dl>
@@ -159,6 +163,13 @@
     private int _step = 1;
     private string? _err;
     private bool _busy;
+    private string _local = "CRC";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _local = await Accounting.LocalCurrencyAsync();
+        _e.Currency = _local;
+    }
 
     private void RemoveLine(JournalLine l)
     {

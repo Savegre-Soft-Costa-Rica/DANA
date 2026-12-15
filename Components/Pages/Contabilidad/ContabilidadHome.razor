@@ -1,13 +1,17 @@
 @page "/contabilidad"
 @using Dana.Services.Accounting
 @inject AccountingService Accounting
+@inject CurrentUser Me
 
 <PageTitle>Dana · Contabilidad</PageTitle>
 
 <PageHeader Title="Contabilidad" Subtitle="Resumen contable a partir de los asientos registrados.">
     <Actions>
         <a class="btn-secondary" href="contabilidad/cuentas">Plan de cuentas</a>
-        <a class="btn-primary" href="contabilidad/asientos">+ Nuevo asiento</a>
+        @if (_isAdmin)
+        {
+            <a class="btn-primary" href="contabilidad/asientos">+ Nuevo asiento</a>
+        }
     </Actions>
 </PageHeader>
 
@@ -21,10 +25,17 @@ else if (_accounts == 0)
 }
 else
 {
+    @if (_excluidos > 0)
+    {
+        <div class="alert alert-warning py-2 small">
+            @_excluidos asiento(s) en moneda extranjera no tienen tipo de cambio y no suman en los saldos.
+            <a href="contabilidad/pendientes#sin-tipo-cambio">Complételos aquí</a>.
+        </div>
+    }
     <div class="kpi-row">
-        <div class="kpi-card"><div class="kpi-label">Ingresos (periodo)</div><div class="kpi-value" style="color:var(--success)">@_ingresos.ToString("N0")</div></div>
-        <div class="kpi-card"><div class="kpi-label">Gastos (periodo)</div><div class="kpi-value" style="color:var(--warning)">@_gastos.ToString("N0")</div></div>
-        <div class="kpi-card"><div class="kpi-label">Utilidad / pérdida</div><div class="kpi-value" style="color:@(_utilidad >= 0 ? "var(--success)" : "var(--danger)")">@_utilidad.ToString("N0")</div></div>
+        <div class="kpi-card"><div class="kpi-label">Ingresos del mes (@_local)</div><div class="kpi-value" style="color:var(--success)">@_ingresos.ToString("N0")</div></div>
+        <div class="kpi-card"><div class="kpi-label">Gastos del mes (@_local)</div><div class="kpi-value" style="color:var(--warning)">@_gastos.ToString("N0")</div></div>
+        <div class="kpi-card"><div class="kpi-label">Utilidad / pérdida (@_local)</div><div class="kpi-value" style="color:@(_utilidad >= 0 ? "var(--success)" : "var(--danger)")">@_utilidad.ToString("N0")</div></div>
         <div class="kpi-card"><div class="kpi-label">Asientos registrados</div><div class="kpi-value">@_posted<span class="kpi-sub"> / @_total</span></div></div>
     </div>
 
@@ -41,7 +52,7 @@ else
                                 var st = JournalStatuses.Get(e.Status);
                                 <tr>
                                     <td class="small text-nowrap">@(e.Number > 0 ? "N.º " + e.Number : "borrador")</td>
-                                    <td class="small text-nowrap">@e.Date.ToLocalTime().ToString("dd/MM")</td>
+                                    <td class="small text-nowrap">@AccountingDates.Day(e.Date).ToString("dd/MM")</td>
                                     <td>@e.Description</td>
                                     <td class="text-end text-nowrap">@e.TotalDebit.ToString("N0") @e.Currency</td>
                                     <td><Badge Text="@st.Label" Color="@st.Color" /></td>
@@ -61,6 +72,7 @@ else
                     <a class="btn-secondary" href="contabilidad/mayor">📒 Libro mayor</a>
                     <a class="btn-secondary" href="contabilidad/balance">⚖ Balance de comprobación</a>
                     <a class="btn-secondary" href="contabilidad/estados">📊 Estados financieros</a>
+                    <a class="btn-secondary" href="contabilidad/periodos">🗓 Periodos contables</a>
                     <a class="btn-secondary" href="contabilidad/cuentas">🗂 Plan de cuentas</a>
                 </div>
             </div>
@@ -70,26 +82,34 @@ else
 
 @code {
     private bool _loading = true;
-    private int _accounts, _posted, _total, _pending;
+    private bool _isAdmin;
+    private int _accounts, _posted, _total, _pending, _excluidos;
     private decimal _ingresos, _gastos, _utilidad;
+    private string _local = "CRC";
     private List<JournalEntry> _recent = new();
 
     protected override async Task OnInitializedAsync()
     {
+        _isAdmin = await Me.IsAdminAsync();
+        _local = await Accounting.LocalCurrencyAsync();
+
         var accounts = await Accounting.GetAccountsAsync();
         _accounts = accounts.Count;
 
         var entries = await Accounting.GetEntriesAsync();
         _total = entries.Count;
         _posted = entries.Count(e => e.Status == "posted");
-        _recent = entries.OrderByDescending(e => e.Date).ThenByDescending(e => e.Number).Take(7).ToList();
+        _recent = entries.OrderByDescending(e => AccountingDates.Day(e.Date)).ThenByDescending(e => e.Number).Take(7).ToList();
 
-        var monthStart = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+        // Mes actual en Costa Rica, no en la hora del servidor.
+        var hoy = AccountingDates.Today();
+        var monthStart = new DateTime(hoy.Year, hoy.Month, 1);
         var balances = await Accounting.TrialBalanceAsync(monthStart, null);
         _ingresos = balances.Where(b => b.Account.Type == AccountType.Ingreso).Sum(b => b.Balance);
         _gastos = balances.Where(b => b.Account.Type == AccountType.Gasto).Sum(b => b.Balance);
         _utilidad = _ingresos - _gastos;
         _pending = (await Accounting.PendingPostingsAsync()).Count;
+        _excluidos = (await Accounting.EntriesMissingRateAsync()).Count;
 
         _loading = false;
     }

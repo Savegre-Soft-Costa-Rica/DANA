@@ -17,6 +17,23 @@ else
 {
     <div class="card" style="max-width:720px">
         <div class="card-body">
+            <div class="mb-3" style="max-width:360px">
+                <label class="form-label">Moneda local</label>
+                <select class="form-select" @bind="_s.Accounting.LocalCurrency" disabled="@_tieneRegistrados">
+                    @foreach (var c in Catalogs.Currencies) { <option value="@c">@c</option> }
+                </select>
+                <div class="small muted mt-1">
+                    @if (_tieneRegistrados)
+                    {
+                        <span class="text-danger">No se puede cambiar: ya hay asientos registrados y los saldos quedarían mezclados en dos monedas.</span>
+                    }
+                    else
+                    {
+                        <span>Moneda de los saldos y estados financieros. Solo puede cambiarla mientras no haya asientos registrados.</span>
+                    }
+                </div>
+            </div>
+
             <div class="form-check mb-3">
                 <input type="checkbox" class="form-check-input" id="autopost" @bind="_s.Accounting.AutoPost" />
                 <label class="form-check-label" for="autopost"><strong>Postear automáticamente</strong> — al aceptar una factura y al recibir un pago, generar el asiento.</label>
@@ -44,11 +61,15 @@ else
     private AppSettings? _s;
     private List<Account> _accounts = new();
     private string? _msg;
+    private bool _tieneRegistrados;
+    private string _monedaInicial = "CRC";
 
     protected override async Task OnInitializedAsync()
     {
         _s = await Settings.GetAsync();
+        _monedaInicial = _s.Accounting.LocalCurrency;
         _accounts = (await Accounting.GetAccountsAsync()).Where(a => a.IsPostable).OrderBy(a => a.Code).ToList();
+        _tieneRegistrados = (await Accounting.GetEntriesAsync()).Any(e => e.Status == "posted");
     }
 
     private RenderFragment Options(string selected) => builder =>
@@ -72,7 +93,18 @@ else
 
     private async Task SaveAsync()
     {
+        // La casilla deshabilitada no basta: alguien pudo registrar un asiento después de cargar la página.
+        // Se compara con el valor leído al abrir: SettingsService devuelve el mismo objeto que edita esta página.
+        var registrados = (await Accounting.GetEntriesAsync()).Any(e => e.Status == "posted");
+        _tieneRegistrados = registrados;
+        if (registrados && _monedaInicial != _s!.Accounting.LocalCurrency)
+        {
+            _s.Accounting.LocalCurrency = _monedaInicial;
+            _msg = "No se guardó: la moneda local no se puede cambiar porque ya hay asientos registrados.";
+            return;
+        }
         await Settings.SaveAsync(_s!);
+        _monedaInicial = _s!.Accounting.LocalCurrency;
         _msg = "Configuración guardada.";
     }
 }

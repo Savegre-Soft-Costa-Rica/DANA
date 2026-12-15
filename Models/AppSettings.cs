@@ -38,4 +38,12 @@ public class AppSettings : Entity
         if (string.IsNullOrEmpty(currency) || currency == BaseCurrency) return amount;
         return Rates.TryGetValue(currency, out var r) && r > 0 ? Math.Round(amount / r * (Rates.GetValueOrDefault(BaseCurrency, 1m) == 0 ? 1 : Rates.GetValueOrDefault(BaseCurrency, 1m)), 2) : amount;
     }
+
+    /// <summary>Unidades de <paramref name="target"/> por 1 unidad de <paramref name="currency"/>, según <see cref="Rates"/>. Null si falta alguna tasa.</summary>
+    public decimal? RateTo(string target, string currency)
+    {
+        if (string.Equals(target, currency, StringComparison.OrdinalIgnoreCase)) return 1m;
+        if (!Rates.TryGetValue(target, out var t) || !Rates.TryGetValue(currency, out var c) || t <= 0 || c <= 0) return null;
+        return Math.Round(t / c, 5);
+    }
 }

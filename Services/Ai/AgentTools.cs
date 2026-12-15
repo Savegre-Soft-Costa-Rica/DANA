@@ -119,13 +119,14 @@ public class AgentTools
             new { type = "object", properties = new { estado = new { type = "string" }, desde = new { type = "string" }, hasta = new { type = "string" }, limite = new { type = "integer", @default = 30 } }, required = Array.Empty<string>() }),
         new("contabilidad_asiento_obtener", "Obtener asiento", "Devuelve un asiento completo con sus líneas (cuenta, débito, crédito) y totales. Indica el id.",
             new { type = "object", properties = new { id = new { type = "string" } }, required = new[] { "id" } }),
-        new("contabilidad_asiento_crear", "Crear asiento de diario", "Crea un asiento de partida doble. Cada línea indica cuenta (código del plan de cuentas) y debito O credito (solo uno por línea), más description opcional. El total de débitos debe igualar al de créditos. Con registrar=true queda registrado (definitivo); si no, queda en borrador editable.",
-            new { type = "object", properties = new { fecha = new { type = "string", description = "YYYY-MM-DD (hoy si se omite)" }, description = new { type = "string" }, reference = new { type = "string", description = "N.º de factura, cheque o documento de respaldo" }, registrar = new { type = "boolean", @default = false },
+        new("contabilidad_asiento_crear", "Crear asiento de diario", "Crea un asiento de partida doble. Cada línea indica cuenta (código del plan de cuentas) y debito O credito (solo uno por línea), más description opcional. El total de débitos debe igualar al de créditos. Con moneda distinta de la local, tipoCambio (moneda local por 1 unidad) se sugiere del vigente si se omite. Con registrar=true queda registrado (definitivo); si no, queda en borrador editable.",
+            new { type = "object", properties = new { fecha = new { type = "string", description = "YYYY-MM-DD (hoy si se omite)" }, description = new { type = "string" }, reference = new { type = "string", description = "N.º de factura, cheque o documento de respaldo" },
+                moneda = new { type = "string", description = "Código ISO (p. ej. USD). Omitido = moneda local" }, tipoCambio = new { type = "number", description = "Moneda local por 1 unidad de la moneda del asiento" }, registrar = new { type = "boolean", @default = false },
                 lineas = new { type = "array", items = new { type = "object", properties = new { cuenta = new { type = "string" }, debito = new { type = "number" }, credito = new { type = "number" }, description = new { type = "string" } } } } }, required = new[] { "description", "lineas" } }, Write: true),
         new("contabilidad_asiento_registrar", "Registrar asiento", "Registra (hace definitivo) un asiento en borrador: valida la partida doble y le asigna consecutivo. Indica el id.",
             new { type = "object", properties = new { id = new { type = "string" } }, required = new[] { "id" } }, Write: true),
-        new("contabilidad_asiento_anular", "Anular asiento", "Anula un asiento ya registrado (no lo borra; deja de contar en los saldos). Indica el id.",
-            new { type = "object", properties = new { id = new { type = "string" } }, required = new[] { "id" } }, Write: true),
+        new("contabilidad_asiento_anular", "Anular asiento", "Revierte un asiento ya registrado: crea un asiento de reversión con débitos y créditos intercambiados y marca el original como revertido. No borra el original; ambos suman en los saldos y se compensan. Indica el id y, opcional, fecha (YYYY-MM-DD; si se omite, la del original si su periodo está abierto, si no hoy). Devuelve el id y número de la reversión.",
+            new { type = "object", properties = new { id = new { type = "string" }, fecha = new { type = "string", description = "YYYY-MM-DD" } }, required = new[] { "id" } }, Write: true),
         new("contabilidad_mayor", "Libro mayor de una cuenta", "Movimientos de una cuenta con saldo acumulado (libro mayor). Indica el código de la cuenta y, opcional, el rango de fechas (desde/hasta).",
             new { type = "object", properties = new { cuenta = new { type = "string", description = "Código de la cuenta" }, desde = new { type = "string" }, hasta = new { type = "string" } }, required = new[] { "cuenta" } }),
         new("contabilidad_balance", "Balance de comprobación", "Balance de comprobación: débitos, créditos y saldo por cuenta con movimiento. Rango de fechas opcional (desde/hasta, YYYY-MM-DD).",
@@ -257,7 +258,7 @@ public class AgentTools
                 "contabilidad_asiento_obtener" => await AcctEntryGetAsync(Str(input, "id")),
                 "contabilidad_asiento_crear" => await AcctEntryCreateAsync(input, await ActorAsync(ctx)),
                 "contabilidad_asiento_registrar" => await AcctEntryPostAsync(Str(input, "id"), await ActorAsync(ctx)),
-                "contabilidad_asiento_anular" => await AcctEntryVoidAsync(Str(input, "id"), await ActorAsync(ctx)),
+                "contabilidad_asiento_anular" => await AcctEntryReverseAsync(Str(input, "id"), Str(input, "fecha"), await ActorAsync(ctx)),
                 "contabilidad_mayor" => await AcctLedgerAsync(Str(input, "cuenta"), Str(input, "desde"), Str(input, "hasta")),
                 "contabilidad_balance" => await AcctTrialBalanceAsync(Str(input, "desde"), Str(input, "hasta")),
                 "contabilidad_estados" => await AcctStatementsAsync(Str(input, "desde"), Str(input, "hasta")),
@@ -1114,8 +1115,8 @@ public class AgentTools
     {
         var from = ParseDate(desde); var to = ParseDate(hasta);
         var list = (await Accounting.GetEntriesAsync())
-            .Where(e => (estado.Length == 0 || e.Status == estado) && (from is null || e.Date.Date >= from) && (to is null || e.Date.Date <= to))
-            .OrderByDescending(e => e.Date).ThenByDescending(e => e.Number).Take(Math.Clamp(limit, 1, 100));
+            .Where(e => (estado.Length == 0 || e.Status == estado) && (from is null || Dana.Services.Accounting.AccountingDates.Day(e.Date) >= from) && (to is null || Dana.Services.Accounting.AccountingDates.Day(e.Date) <= to))
+            .OrderByDescending(e => Dana.Services.Accounting.AccountingDates.Day(e.Date)).ThenByDescending(e => e.Number).Take(Math.Clamp(limit, 1, 100));
         return Ser(list.Select(e => new { e.Id, e.Number, e.Date, e.Description, e.Reference, estado = JournalStatuses.Get(e.Status).Label, e.Currency, debitos = e.TotalDebit, creditos = e.TotalCredit, cuadra = e.IsBalanced, enlace = "contabilidad/asientos" }));
     }
 
@@ -1132,6 +1133,8 @@ public class AgentTools
         var entry = new JournalEntry { Description = Str(input, "description") };
         if (Str(input, "reference") is { Length: > 0 } r) entry.Reference = r;
         if (ParseDate(Str(input, "fecha")) is DateTime dt) entry.Date = dt;
+        if (Str(input, "moneda") is { Length: > 0 } moneda) entry.Currency = moneda.Trim().ToUpperInvariant();
+        if (Dec(input, "tipoCambio") is var tc && tc > 0) entry.ExchangeRate = tc;
         var lines = Obj(input, "lineas");
         if (lines.ValueKind == JsonValueKind.Array)
             foreach (var l in lines.EnumerateArray())
@@ -1156,11 +1159,11 @@ public class AgentTools
         return Ser(new { ok = true, id, numero = e?.Number, estado = "posted" });
     }
 
-    private async Task<string> AcctEntryVoidAsync(string id, Dana.Services.Accounting.AccountingActor actor)
+    private async Task<string> AcctEntryReverseAsync(string id, string fecha, Dana.Services.Accounting.AccountingActor actor)
     {
-        var (ok, err) = await Accounting.VoidAsync(id, actor);
+        var (ok, err, reversal) = await Accounting.ReverseAsync(id, ParseDate(fecha), actor);
         if (!ok) throw new ArgumentException(err);
-        return Ser(new { ok = true, id, estado = "void" });
+        return Ser(new { ok = true, id, revertido = true, reversionId = reversal?.Id, reversionNumero = reversal?.Number, enlace = "contabilidad/asientos" });
     }
 
     private async Task<string> AcctLedgerAsync(string cuenta, string desde, string hasta)
@@ -1168,24 +1171,31 @@ public class AgentTools
         if (string.IsNullOrWhiteSpace(cuenta)) throw new ArgumentException("Indique el código de la cuenta");
         var rows = await Accounting.LedgerAsync(cuenta, ParseDate(desde), ParseDate(hasta));
         var acc = (await Accounting.GetAccountsAsync()).FirstOrDefault(a => a.Code == cuenta);
+        var (moneda, sinTc) = await MonedaAsync();
         return Ser(new { cuenta = new { codigo = cuenta, nombre = acc?.Name, tipo = acc is null ? null : AccountTypes.Label(acc.Type) },
             movimientos = rows.Select(x => new { x.Entry.Number, x.Entry.Date, descripcion = x.Line.Description ?? x.Entry.Description, x.Line.Debit, x.Line.Credit, saldo = x.Running }),
-            saldoFinal = rows.Count == 0 ? 0 : rows[^1].Running, enlace = "contabilidad/mayor" });
+            saldoFinal = rows.Count == 0 ? 0 : rows[^1].Running, moneda, asientosSinTipoCambio = sinTc, enlace = "contabilidad/mayor" });
     }
+
+    /// <summary>Moneda en la que se expresan los saldos y cuántos asientos quedan fuera por falta de tipo de cambio.</summary>
+    private async Task<(string Moneda, int SinTipoCambio)> MonedaAsync() =>
+        (await Accounting.LocalCurrencyAsync(), (await Accounting.EntriesMissingRateAsync()).Count);
 
     private async Task<string> AcctTrialBalanceAsync(string desde, string hasta)
     {
         var bal = await Accounting.TrialBalanceAsync(ParseDate(desde), ParseDate(hasta));
+        var (moneda, sinTc) = await MonedaAsync();
         return Ser(new
         {
             cuentas = bal.Select(b => new { b.Account.Code, b.Account.Name, tipo = AccountTypes.Label(b.Account.Type), debitos = b.Debit, creditos = b.Credit, saldo = b.Balance }),
-            totalDebitos = bal.Sum(b => b.Debit), totalCreditos = bal.Sum(b => b.Credit), enlace = "contabilidad/balance"
+            totalDebitos = bal.Sum(b => b.Debit), totalCreditos = bal.Sum(b => b.Credit), moneda, asientosSinTipoCambio = sinTc, enlace = "contabilidad/balance"
         });
     }
 
     private async Task<string> AcctStatementsAsync(string desde, string hasta)
     {
         var bal = await Accounting.TrialBalanceAsync(ParseDate(desde), ParseDate(hasta));
+        var (moneda, sinTc) = await MonedaAsync();
         decimal Total(AccountType t) => bal.Where(b => b.Account.Type == t).Sum(b => b.Balance);
         object Detalle(AccountType t) => bal.Where(b => b.Account.Type == t).Select(b => new { b.Account.Code, b.Account.Name, saldo = b.Balance });
         var ingresos = Total(AccountType.Ingreso); var gastos = Total(AccountType.Gasto); var utilidad = ingresos - gastos;
@@ -1194,6 +1204,7 @@ public class AgentTools
         {
             estadoResultados = new { ingresos, gastos, utilidadNeta = utilidad, detalleIngresos = Detalle(AccountType.Ingreso), detalleGastos = Detalle(AccountType.Gasto) },
             balanceGeneral = new { activo, pasivo, patrimonio, patrimonioMasResultado = patrimonio + utilidad, cuadra = Math.Round(activo - (pasivo + patrimonio + utilidad), 2) == 0, detalleActivo = Detalle(AccountType.Activo), detallePasivo = Detalle(AccountType.Pasivo), detallePatrimonio = Detalle(AccountType.Patrimonio) },
+            moneda, asientosSinTipoCambio = sinTc,
             enlace = "contabilidad/estados"
         });
     }

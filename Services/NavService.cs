@@ -95,6 +95,7 @@ public class NavService
         new("accaging", "Cuentas por cobrar", "contabilidad/cxc", "clock", "Contabilidad", Workspace: "accounting"),
         new("accpending", "Pendientes de contabilizar", "contabilidad/pendientes", "list", "Contabilidad", Workspace: "accounting"),
         new("accstatements", "Estados financieros", "contabilidad/estados", "building", "Contabilidad", Workspace: "accounting"),
+        new("accperiods", "Periodos contables", "contabilidad/periodos", "clock", "Contabilidad", Workspace: "accounting"),
         new("accaccounts", "Plan de cuentas", "contabilidad/cuentas", "box", "Contabilidad", Workspace: "accounting"),
         new("accconfig", "Configuración contable", "contabilidad/configuracion", "gear", "Contabilidad", AdminOnly: true, Workspace: "accounting"),
         // Espacio de trabajo "Proyectos" (tipo Trello)

@@ -59,6 +59,7 @@ public class MongoContext
         nameof(ProjectCard) => "projectcards",
         nameof(Account) => "accounts",
         nameof(JournalEntry) => "journalentries",
+        nameof(AccountingPeriod) => "accountingperiods",
         nameof(PaymentPlan) => "paymentplans",
         var n => n.ToLowerInvariant() + "s"
     };
