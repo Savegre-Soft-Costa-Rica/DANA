@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -53,7 +54,7 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
 
         try
         {
-            using var req = BuildRequest(HttpMethod.Post, cfg.BaseUrl!, "/comprobante/factura/enviar", _integrations.SendaApiKey!, payload);
+            using var req = BuildRequest(HttpMethod.Post, cfg.BaseUrl!, RouteFor(invoice), _integrations.SendaApiKey!, payload);
             using var res = await Client().SendAsync(req, ct);
             var body = await res.Content.ReadAsStringAsync(ct);
             if (!res.IsSuccessStatusCode) return new(false, null, null, DescribeError(res.StatusCode, body));
@@ -116,7 +117,11 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
 
     // --- Mapeo de la factura al DTO de Senda ---
 
-    private static object BuildPayload(ElectronicInvoice inv, SendaSettings cfg, AppSettings app)
+    /// <summary>Una nota de crédito no es una venta: Senda la recibe en su propia ruta, si no Hacienda la tomaría como otra factura.</summary>
+    public static string RouteFor(ElectronicInvoice inv) =>
+        inv.Kind == "credit" ? "/comprobante/nota-credito/enviar" : "/comprobante/factura/enviar";
+
+    public static object BuildPayload(ElectronicInvoice inv, SendaSettings cfg, AppSettings app, DateTime? nowUtc = null)
     {
         var lineas = inv.Lines.Select(l =>
         {
@@ -139,7 +144,7 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
         {
             ["cedulaEmisor"] = Digits(cfg.CedulaEmisor),
             ["codigoActividadEmisor"] = cfg.CodigoActividad,
-            ["condicionVenta"] = "01", // contado
+            ["condicionVenta"] = inv.SaleCondition,
             ["emisor"] = new
             {
                 nombre = string.IsNullOrWhiteSpace(cfg.EmisorNombre) ? app.CompanyName : cfg.EmisorNombre,
@@ -159,6 +164,29 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
             };
             if (!string.IsNullOrWhiteSpace(inv.ReceiverEmail)) receptor["correoElectronico"] = inv.ReceiverEmail;
             payload["receptor"] = receptor;
+        }
+
+        if (inv.SaleCondition == "02")
+            payload["plazoCredito"] = inv.CreditDays?.ToString(CultureInfo.InvariantCulture);
+
+        if (inv.Kind == "credit")
+        {
+            // Hacienda exige identificar la factura corregida y el motivo (código de referencia), que puede elegirse a mano.
+            var codigo = string.IsNullOrEmpty(inv.ReferenceCode)
+                ? InvoiceService.SuggestReferenceCode(inv, nowUtc ?? DateTime.UtcNow)
+                : inv.ReferenceCode;
+            var razon = string.IsNullOrWhiteSpace(inv.Notes) ? "Nota de crédito" : inv.Notes;
+            payload["informacionReferencia"] = new[]
+            {
+                new
+                {
+                    tipoDoc = "01", // factura electrónica
+                    numero = inv.ReferenceClave,
+                    fechaEmision = IsoUtc(inv.ReferenceDate ?? inv.Date),
+                    codigo,
+                    razon = razon.Length > 180 ? razon[..180] : razon, // límite conservador del campo
+                },
+            };
         }
 
         var currency = (inv.Currency ?? "CRC").ToUpperInvariant();
@@ -201,6 +229,13 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
     }
 
     private static string Digits(string? s) => string.IsNullOrEmpty(s) ? "" : Regex.Replace(s, @"\D", "");
+
+    /// <summary>Fecha en UTC con sufijo Z. Una fecha sin zona (Kind Unspecified) ya se guarda en UTC.</summary>
+    private static string IsoUtc(DateTime d)
+    {
+        var utc = d.Kind == DateTimeKind.Local ? d.ToUniversalTime() : DateTime.SpecifyKind(d, DateTimeKind.Utc);
+        return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+    }
 
     private static string MapEstado(string? estado) => estado switch
     {

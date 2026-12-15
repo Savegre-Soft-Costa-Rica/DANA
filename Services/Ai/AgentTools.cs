@@ -252,12 +252,12 @@ public class AgentTools
                 "tarjeta_actualizar" => await CardUpdateAsync(input, author),
                 "tarjeta_mover" => await CardMoveAsync(input, author),
                 "contabilidad_cuentas" => await AcctAccountsAsync(Bool(input, "soloMovibles", false)),
-                "contabilidad_cuenta_crear" => await AcctAccountCreateAsync(input),
+                "contabilidad_cuenta_crear" => await AcctAccountCreateAsync(input, await ActorAsync(ctx)),
                 "contabilidad_asientos" => await AcctEntriesAsync(Str(input, "estado"), Str(input, "desde"), Str(input, "hasta"), Int(input, "limite", 30)),
                 "contabilidad_asiento_obtener" => await AcctEntryGetAsync(Str(input, "id")),
-                "contabilidad_asiento_crear" => await AcctEntryCreateAsync(input, author),
-                "contabilidad_asiento_registrar" => await AcctEntryPostAsync(Str(input, "id")),
-                "contabilidad_asiento_anular" => await AcctEntryVoidAsync(Str(input, "id")),
+                "contabilidad_asiento_crear" => await AcctEntryCreateAsync(input, await ActorAsync(ctx)),
+                "contabilidad_asiento_registrar" => await AcctEntryPostAsync(Str(input, "id"), await ActorAsync(ctx)),
+                "contabilidad_asiento_anular" => await AcctEntryVoidAsync(Str(input, "id"), await ActorAsync(ctx)),
                 "contabilidad_mayor" => await AcctLedgerAsync(Str(input, "cuenta"), Str(input, "desde"), Str(input, "hasta")),
                 "contabilidad_balance" => await AcctTrialBalanceAsync(Str(input, "desde"), Str(input, "hasta")),
                 "contabilidad_estados" => await AcctStatementsAsync(Str(input, "desde"), Str(input, "hasta")),
@@ -704,6 +704,9 @@ public class AgentTools
     private AttachmentService Files => _sp.GetRequiredService<AttachmentService>();
     private ProjectService Projects => _sp.GetRequiredService<ProjectService>();
     private Dana.Services.Accounting.AccountingService Accounting => _sp.GetRequiredService<Dana.Services.Accounting.AccountingService>();
+    private Dana.Services.Accounting.AccountingAccess AccountingAccess => _sp.GetRequiredService<Dana.Services.Accounting.AccountingAccess>();
+    /// <summary>Quien escribe en contabilidad: el usuario de la conversación, o el autor si es una rutina sin usuario.</summary>
+    private Task<Dana.Services.Accounting.AccountingActor> ActorAsync(ToolContext ctx) => AccountingAccess.ForUserAsync(ctx.User ?? ctx.Author);
     private Dana.Services.Invoicing.InvoiceService Invoices => _sp.GetRequiredService<Dana.Services.Invoicing.InvoiceService>();
     private Dana.Services.Invoicing.RecurringInvoiceService Recurring => _sp.GetRequiredService<Dana.Services.Invoicing.RecurringInvoiceService>();
 
@@ -1098,11 +1101,11 @@ public class AgentTools
         return Ser(accounts.Select(a => new { a.Id, a.Code, a.Name, tipo = AccountTypes.Label(a.Type), aceptaMovimientos = a.IsPostable, a.IsActive, a.Currency }));
     }
 
-    private async Task<string> AcctAccountCreateAsync(JsonElement input)
+    private async Task<string> AcctAccountCreateAsync(JsonElement input, Dana.Services.Accounting.AccountingActor actor)
     {
         if (!Enum.TryParse<AccountType>(Str(input, "type"), true, out var type)) throw new ArgumentException("type debe ser Activo, Pasivo, Patrimonio, Ingreso o Gasto");
         var acc = new Account { Code = Str(input, "code"), Name = Str(input, "name"), Type = type, IsPostable = Bool(input, "isPostable", true) };
-        var (ok, err) = await Accounting.SaveAccountAsync(acc);
+        var (ok, err) = await Accounting.SaveAccountAsync(acc, actor);
         if (!ok) throw new ArgumentException(err);
         return Ser(new { ok = true, id = acc.Id, acc.Code, acc.Name, enlace = "contabilidad/cuentas" });
     }
@@ -1124,20 +1127,20 @@ public class AgentTools
             debitos = e.TotalDebit, creditos = e.TotalCredit, diferencia = e.Difference, cuadra = e.IsBalanced, enlace = "contabilidad/asientos" });
     }
 
-    private async Task<string> AcctEntryCreateAsync(JsonElement input, string author)
+    private async Task<string> AcctEntryCreateAsync(JsonElement input, Dana.Services.Accounting.AccountingActor actor)
     {
-        var entry = new JournalEntry { Description = Str(input, "description"), CreatedBy = author };
+        var entry = new JournalEntry { Description = Str(input, "description") };
         if (Str(input, "reference") is { Length: > 0 } r) entry.Reference = r;
         if (ParseDate(Str(input, "fecha")) is DateTime dt) entry.Date = dt;
         var lines = Obj(input, "lineas");
         if (lines.ValueKind == JsonValueKind.Array)
             foreach (var l in lines.EnumerateArray())
                 entry.Lines.Add(new JournalLine { AccountCode = Str(l, "cuenta"), Description = Str(l, "description") is { Length: > 0 } d ? d : null, Debit = Dec(l, "debito"), Credit = Dec(l, "credito") });
-        var (ok, err) = await Accounting.SaveDraftAsync(entry);
+        var (ok, err) = await Accounting.SaveDraftAsync(entry, actor);
         if (!ok) throw new ArgumentException(err);
         if (Bool(input, "registrar", false))
         {
-            var (pok, perr) = await Accounting.PostAsync(entry.Id!);
+            var (pok, perr) = await Accounting.PostAsync(entry.Id!, actor);
             if (!pok) return Ser(new { ok = true, id = entry.Id, estado = "draft", aviso = "Guardado en borrador pero NO registrado: " + perr, enlace = "contabilidad/asientos" });
             var posted = await Accounting.GetEntryAsync(entry.Id);
             return Ser(new { ok = true, id = entry.Id, numero = posted?.Number, estado = "posted", enlace = "contabilidad/asientos" });
@@ -1145,17 +1148,17 @@ public class AgentTools
         return Ser(new { ok = true, id = entry.Id, estado = "draft", cuadra = entry.IsBalanced, enlace = "contabilidad/asientos" });
     }
 
-    private async Task<string> AcctEntryPostAsync(string id)
+    private async Task<string> AcctEntryPostAsync(string id, Dana.Services.Accounting.AccountingActor actor)
     {
-        var (ok, err) = await Accounting.PostAsync(id);
+        var (ok, err) = await Accounting.PostAsync(id, actor);
         if (!ok) throw new ArgumentException(err);
         var e = await Accounting.GetEntryAsync(id);
         return Ser(new { ok = true, id, numero = e?.Number, estado = "posted" });
     }
 
-    private async Task<string> AcctEntryVoidAsync(string id)
+    private async Task<string> AcctEntryVoidAsync(string id, Dana.Services.Accounting.AccountingActor actor)
     {
-        var (ok, err) = await Accounting.VoidAsync(id);
+        var (ok, err) = await Accounting.VoidAsync(id, actor);
         if (!ok) throw new ArgumentException(err);
         return Ser(new { ok = true, id, estado = "void" });
     }

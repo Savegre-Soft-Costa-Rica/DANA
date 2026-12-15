@@ -1,3 +1,5 @@
+using MongoDB.Bson.Serialization.Attributes;
+
 namespace Dana.Models;
 
 public static class InvoiceStatuses
@@ -54,6 +56,23 @@ public class ElectronicInvoice : Entity
     public DateTime Date { get; set; } = DateTime.UtcNow.Date;
     public string? Notes { get; set; }
     public List<InvoiceLine> Lines { get; set; } = new();
+
+    /// <summary>Condición de venta de Hacienda: "01" contado, "02" crédito.</summary>
+    public string SaleCondition { get; set; } = "01";
+    /// <summary>Plazo en días; solo aplica cuando la condición de venta es crédito ("02").</summary>
+    public int? CreditDays { get; set; }
+    /// <summary>Momento en que el proveedor recibió el comprobante (fecha de emisión ante Hacienda).</summary>
+    public DateTime? IssuedAt { get; set; }
+
+    /// <summary>Clave de 50 dígitos de la factura que la nota de crédito corrige o anula.</summary>
+    public string? ReferenceClave { get; set; }
+    public DateTime? ReferenceDate { get; set; }
+    public decimal? ReferenceTotal { get; set; }
+    /// <summary>Código de referencia de Hacienda elegido a mano; null = el sugerido según fecha y monto.</summary>
+    public string? ReferenceCode { get; set; }
+
+    /// <summary>Comprobante emitido con el proveedor de pruebas: no es un documento real ante Hacienda.</summary>
+    [BsonIgnore] public bool IsTest => Provider == "sandbox";
 
     public decimal Subtotal => Lines.Sum(l => l.Subtotal);
     public decimal Tax => Lines.Sum(l => l.Tax);

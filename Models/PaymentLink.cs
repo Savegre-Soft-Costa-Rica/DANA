@@ -44,4 +44,6 @@ public class PaymentLink : Entity
 
     [BsonIgnore] public bool IsExpired => ExpiresAt is not null && ExpiresAt < DateTime.UtcNow;
     [BsonIgnore] public bool IsPayable => Status == PaymentStatuses.Pending && !IsExpired;
+    /// <summary>Enlace de prueba (sandbox): nunca se confirma con Tilopay ni se contabiliza.</summary>
+    [BsonIgnore] public bool IsTest => Provider == "sandbox";
 }

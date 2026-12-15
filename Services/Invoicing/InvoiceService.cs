@@ -9,6 +9,33 @@ namespace Dana.Services.Invoicing;
 public class InvoiceService
 {
     private static readonly Regex Cabys = new(@"^\d{13}$", RegexOptions.Compiled);
+    private static readonly Regex Clave = new(@"^\d{50}$", RegexOptions.Compiled);
+
+    /// <summary>Códigos de referencia de Hacienda (anexos 4.4) que puede usar una nota de crédito.</summary>
+    public static readonly (string Id, string Label)[] ReferenceCodes =
+    [
+        ("01", "Anula la factura (mismo mes)"),
+        ("02", "Corrige el monto (mismo mes)"),
+        ("06", "Devolución de mercancía"),
+        ("13", "Anula por error (factura de un mes anterior)"),
+        ("14", "Corrige el monto por error (mes anterior)"),
+    ];
+
+    /// <summary>Código sugerido: 01/02 si la factura es del mismo mes, 13/14 si es de un mes anterior. Se compara el mes en hora de Costa Rica (UTC-6 fijo).</summary>
+    public static string SuggestReferenceCode(ElectronicInvoice note, DateTime nowUtc)
+    {
+        var cr = TimeSpan.FromHours(-6);
+        var refCr = ToUtc(note.ReferenceDate ?? note.Date) + cr;
+        var nowCr = ToUtc(nowUtc) + cr;
+        var sameMonth = refCr.Year == nowCr.Year && refCr.Month == nowCr.Month;
+        // Con notas parciales previas el total de esta nota nunca iguala al de la factura, así que aquí "anula" solo aplica sin ellas.
+        var anula = note.ReferenceTotal == note.Total;
+        return sameMonth ? (anula ? "01" : "02") : (anula ? "13" : "14");
+    }
+
+    /// <summary>Hacienda usa la hora local: una fecha sin zona se toma como UTC y una local se convierte.</summary>
+    private static DateTime ToUtc(DateTime d) =>
+        d.Kind == DateTimeKind.Local ? d.ToUniversalTime() : DateTime.SpecifyKind(d, DateTimeKind.Utc);
 
     private readonly IRepository<ElectronicInvoice> _invoices;
     private readonly IElectronicInvoiceProvider _real;
@@ -60,8 +87,33 @@ public class InvoiceService
         if (invoice is null) return (false, "Factura no encontrada.");
         if (invoice.Status is not ("draft" or "rejected")) return (false, "Solo se pueden enviar facturas en borrador o rechazadas.");
 
+        // Las notas creadas antes de guardar la referencia no la tienen: se completa desde la factura original.
+        if (invoice.Kind == "credit" && invoice.ReferenceId is not null)
+        {
+            var original = await _invoices.GetByIdAsync(invoice.ReferenceId);
+            if (original is not null && string.IsNullOrEmpty(invoice.ReferenceClave) && original.Clave is not null)
+            {
+                invoice.ReferenceClave = original.Clave;
+                invoice.ReferenceDate ??= original.IssuedAt ?? original.Date;
+                invoice.ReferenceTotal ??= original.Total;
+            }
+        }
+
         var validation = Validate(invoice);
         if (validation is not null) return Fail(invoice, validation);
+
+        // Notas parciales: la suma de las otras notas vigentes más esta no puede pasar del total de la factura.
+        if (invoice.Kind == "credit" && invoice.ReferenceId is not null)
+        {
+            var original = await _invoices.GetByIdAsync(invoice.ReferenceId);
+            if (original is not null)
+            {
+                var otras = await _invoices.FindAsync(n => n.Kind == "credit" && n.ReferenceId == original.Id && n.Id != invoice.Id && (n.Status == "submitted" || n.Status == "accepted"));
+                var saldo = original.Total - otras.Sum(n => n.Total);
+                if (invoice.Total > saldo)
+                    return Fail(invoice, $"El saldo disponible de la factura es {saldo:N2} {original.Currency}; esta nota suma {invoice.Total:N2}.");
+            }
+        }
         if (!_provider.IsConfigured) return Fail(invoice, "No hay proveedor de facturación electrónica configurado.");
 
         var result = await _provider.SubmitAsync(invoice);
@@ -70,6 +122,7 @@ public class InvoiceService
         invoice.Status = "submitted";
         invoice.Clave = result.Clave;
         invoice.ExternalId = result.ExternalId;
+        invoice.IssuedAt = DateTime.UtcNow;
         invoice.LastError = null;
         invoice.Provider = _provider.Name;
         await _invoices.UpdateAsync(invoice);
@@ -100,6 +153,11 @@ public class InvoiceService
         var invoice = await _invoices.GetByIdAsync(id);
         if (invoice is null) return (false, "Factura no encontrada.");
         if (invoice.Status == "cancelled") return (false, "La factura ya está anulada.");
+        // Lo aceptado por Hacienda se corrige con una nota de crédito, no borrando el comprobante.
+        if (invoice.Status == "accepted")
+            return (false, invoice.Kind == "credit" ? "Una nota de crédito aceptada no se puede anular." : "Una factura aceptada por Hacienda no se anula: emita una nota de crédito.");
+        if (invoice.Status == "submitted") return (false, "Espere la respuesta de Hacienda antes de continuar.");
+        if (invoice.Status is not ("draft" or "rejected")) return (false, "Solo se anulan facturas en borrador o rechazadas.");
         invoice.Status = "cancelled";
         await _invoices.UpdateAsync(invoice);
         return (true, null);
@@ -112,11 +170,18 @@ public class InvoiceService
         if (inv is null) return (null, "Factura no encontrada.");
         if (inv.Kind == "credit") return (null, "No se puede acreditar una nota de crédito.");
         if (inv.Status != "accepted") return (null, "Solo se emiten notas de crédito de facturas aceptadas.");
+        if (string.IsNullOrEmpty(inv.Clave)) return (null, "La factura no tiene clave de Hacienda, no se puede acreditar.");
+        // Varias notas parciales son válidas, pero no mientras una esté pendiente ni después de acreditar el total.
+        var notes = await _invoices.FindAsync(n => n.Kind == "credit" && n.ReferenceId == inv.Id);
+        if (notes.Any(n => n.Status is "draft" or "submitted")) return (null, "Ya hay una nota de crédito pendiente de envío o de respuesta de Hacienda.");
+        if (notes.Where(n => n.Status == "accepted").Sum(n => n.Total) >= inv.Total) return (null, "La factura ya está acreditada en su totalidad.");
         var note = new ElectronicInvoice
         {
             Kind = "credit", ReferenceId = inv.Id, Provider = _provider.Name,
             ReceiverName = inv.ReceiverName, ReceiverId = inv.ReceiverId, ReceiverEmail = inv.ReceiverEmail,
             Currency = inv.Currency, DealId = inv.DealId, QuoteId = inv.QuoteId, ContactId = inv.ContactId, CompanyId = inv.CompanyId,
+            SaleCondition = inv.SaleCondition, CreditDays = inv.CreditDays,
+            ReferenceClave = inv.Clave, ReferenceDate = inv.IssuedAt ?? inv.Date, ReferenceTotal = inv.Total,
             Notes = $"Nota de crédito de la factura {inv.Clave ?? inv.Id}",
             Lines = inv.Lines.Select(l => new InvoiceLine { Cabys = l.Cabys, Description = "NC: " + l.Description, Quantity = l.Quantity, Unit = l.Unit, UnitPrice = l.UnitPrice, DiscountPercent = l.DiscountPercent, TaxRate = l.TaxRate }).ToList(),
         };
@@ -137,6 +202,12 @@ public class InvoiceService
         if (invoice.Lines.Count == 0) return "La factura no tiene líneas.";
         if (string.IsNullOrWhiteSpace(invoice.ReceiverName)) return "Falta el nombre del receptor.";
         if (string.IsNullOrWhiteSpace(invoice.ReceiverId)) return "Falta la identificación del receptor (cédula, DIMEX o NITE).";
+        if (invoice.Kind == "credit" && (invoice.ReferenceClave is null || !Clave.IsMatch(invoice.ReferenceClave)))
+            return "La nota de crédito necesita la clave de 50 dígitos de la factura que corrige.";
+        if (invoice.SaleCondition is not ("01" or "02")) return "La condición de venta debe ser contado (01) o crédito (02).";
+        if (invoice.SaleCondition == "02" && invoice.CreditDays is not > 0) return "La venta a crédito necesita un plazo en días mayor a cero.";
+        if (invoice.Kind == "credit" && !string.IsNullOrEmpty(invoice.ReferenceCode) && !ReferenceCodes.Any(c => c.Id == invoice.ReferenceCode))
+            return "El motivo de la nota de crédito no es un código válido.";
         for (var i = 0; i < invoice.Lines.Count; i++)
         {
             var line = invoice.Lines[i];

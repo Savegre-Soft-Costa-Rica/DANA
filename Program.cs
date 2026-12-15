@@ -57,6 +57,7 @@ builder.Services.AddSingleton<Dana.Services.Integrations.TilopayService>();
 builder.Services.AddSingleton<Dana.Services.Invoicing.RecurringInvoiceService>();
 builder.Services.AddSingleton<Dana.Services.Invoicing.PaymentPlanService>();
 builder.Services.AddSingleton<Dana.Services.Accounting.AccountingService>();
+builder.Services.AddSingleton<Dana.Services.Accounting.AccountingAccess>();
 // Catálogo CABYS: búsqueda contra la API pública de Hacienda (sin credenciales).
 builder.Services.AddSingleton<Dana.Services.Invoicing.CabysService>();
 // Telegram: bot con long polling (sin URL pública). Sin token no se inicia.
@@ -435,7 +436,7 @@ app.MapGet("/catalog/images/{id}", async (string id, AttachmentService attachmen
     return File.Exists(path) ? Results.File(path, a.ContentType, enableRangeProcessing: true) : Results.NotFound();
 }).AllowAnonymous().RequireCors("public-api");
 
-// Webhook de Tilopay: marca el enlace como pagado (pagos reales)
+// Webhook de Tilopay: el cuerpo no es de fiar, solo se usa el número de pedido y el pago se confirma contra la API
 app.MapPost("/api/tilopay/webhook", async (HttpContext ctx, Dana.Services.Integrations.TilopayService tilopay) =>
 {
     try
@@ -443,17 +444,15 @@ app.MapPost("/api/tilopay/webhook", async (HttpContext ctx, Dana.Services.Integr
         using var doc = await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body);
         var root = doc.RootElement;
         string? order = root.TryGetProperty("orderNumber", out var o) ? o.GetString() : root.TryGetProperty("order", out var o2) ? o2.GetString() : null;
-        string? code = root.TryGetProperty("code", out var c) ? c.GetString() : root.TryGetProperty("status", out var s) ? s.GetString() : null;
         if (!string.IsNullOrEmpty(order))
         {
             var link = await tilopay.FindByTokenAsync(order);
-            if (link is not null && code is "1" or "approved" or "paid" or "success" or "completed")
-                await tilopay.MarkPaidAsync(link, link.PayerName, link.PayerEmail, "Tilopay");
+            if (link is not null) await tilopay.ConfirmAsync(link, "Tilopay");
         }
-        return Results.Ok(new { ok = true });
     }
-    catch { return Results.Ok(new { ok = false }); }
-}).AllowAnonymous().DisableAntiforgery();
+    catch { }
+    return Results.Ok(new { ok = true });
+}).AllowAnonymous().DisableAntiforgery().RequireRateLimiting("public");
 
 // Exportación del libro de ventas (CSV). Requiere sesión (no anónimo).
 app.MapGet("/facturacion/export.csv", async (Dana.Services.Invoicing.InvoiceService invoices) =>

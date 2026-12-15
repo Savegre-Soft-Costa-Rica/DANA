@@ -86,10 +86,13 @@ public class PaymentPlanService
         if (inst.InvoiceId is not null) return (false, "Esta cuota ya tiene factura.");
 
         var (name, taxId, email) = await ReceiverAsync(plan);
+        // Una cuota que vence después de hoy se factura a crédito por esos días; si no, es de contado.
+        var days = (inst.DueDate.Date - DateTime.UtcNow.Date).Days;
         var inv = new ElectronicInvoice
         {
             ReceiverName = name, ReceiverId = taxId, ReceiverEmail = email, Currency = plan.Currency,
             DealId = plan.DealId, QuoteId = plan.QuoteId, ContactId = plan.ContactId, CompanyId = plan.CompanyId,
+            SaleCondition = days > 0 ? "02" : "01", CreditDays = days > 0 ? days : null,
             Notes = $"Plan de pago: {plan.Title} · {inst.Label}",
             // Una línea con el monto del tracto, impuesto 0: el usuario ajusta CABYS/impuesto antes de emitir.
             Lines = [new InvoiceLine { Description = $"{plan.Title} · {inst.Label}", Quantity = 1, UnitPrice = inst.Amount, TaxRate = 0 }],

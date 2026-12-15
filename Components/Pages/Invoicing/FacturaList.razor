@@ -49,6 +49,23 @@
                     <select class="form-select" @bind="_edit.Currency">@foreach (var c in Catalogs.Currencies) { <option value="@c">@c</option> }</select></div>
                 <div class="col-md-5"><label class="form-label">Correo del receptor</label><input class="form-control" @bind="_edit.ReceiverEmail" /></div>
             </div>
+            <div class="row g-2 mb-3">
+                <div class="col-md-3"><label class="form-label">Condición de venta</label>
+                    <select class="form-select" @bind="_edit.SaleCondition"><option value="01">Contado</option><option value="02">Crédito</option></select></div>
+                @if (_edit.SaleCondition == "02")
+                {
+                    <div class="col-md-3"><label class="form-label">Plazo (días) *</label><input type="number" min="1" class="form-control" @bind="_edit.CreditDays" /></div>
+                }
+                @if (_edit.Kind == "credit")
+                {
+                    <div class="col-md-3"><label class="form-label">Clave de la factura que corrige</label><input class="form-control" readonly value="@_edit.ReferenceClave" /></div>
+                    <div class="col-md-3"><label class="form-label">Motivo (código de referencia)</label>
+                        <select class="form-select" value="@(_edit.ReferenceCode ?? "")" @onchange="e => _edit.ReferenceCode = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString()">
+                            <option value="">Automático</option>
+                            @foreach (var c in InvoiceService.ReferenceCodes) { <option value="@c.Id">@c.Id · @c.Label</option> }
+                        </select></div>
+                }
+            </div>
 
             <table class="table table-sm align-middle">
                 <thead><tr><th style="width:150px">CABYS (13 díg.)</th><th>Descripción</th><th style="width:80px">Cant.</th><th style="width:110px">P. unit.</th><th style="width:80px">Imp.%</th><th class="text-end" style="width:110px">Total</th><th></th></tr></thead>
@@ -111,9 +128,10 @@ else
                             @if (inv.Status == "submitted") { <button class="btn-secondary btn-sm" @onclick="() => RefreshAsync(inv)">Actualizar estado</button> }
                             @if (inv.Status == "accepted" && pay is null) { <button class="btn-primary btn-sm" @onclick="() => CreatePayAsync(inv)">💳 Enlace de pago</button> }
                             @if (inv.Status == "accepted" && inv.Kind == "invoice") { <button class="btn-secondary btn-sm" @onclick="() => CreditNoteAsync(inv)">Nota de crédito</button> }
-                            @if (inv.Status == "accepted" && inv.Id is not null && !_posted.Contains(inv.Id)) { <button class="btn-secondary btn-sm" @onclick="() => PostAsync(inv)">📘 Contabilizar</button> }
-                            else if (inv.Status == "accepted") { <span class="badge-soft ok" title="Asiento generado">contabilizada</span> }
-                            @if (inv.Status is "submitted" or "accepted") { <button class="btn-danger btn-sm" @onclick="() => CancelAsync(inv)">Anular</button> }
+                            @if (_isAdmin && !inv.IsTest && inv.Status == "accepted" && inv.Id is not null && !_posted.Contains(inv.Id)) { <button class="btn-secondary btn-sm" @onclick="() => PostAsync(inv)">📘 Contabilizar</button> }
+                            else if (inv.Id is not null && _posted.Contains(inv.Id)) { <span class="badge-soft ok" title="Asiento generado">contabilizada</span> }
+                            else if (inv.Status == "accepted") { <span class="badge-soft">@(inv.IsTest ? "prueba" : "sin contabilizar")</span> }
+                            @if (inv.Status is "draft" or "rejected") { <button class="btn-danger btn-sm" @onclick="() => CancelAsync(inv)">Anular</button> }
                         </td>
                     </tr>
                 }
@@ -160,10 +178,15 @@ else
     private HashSet<string> _posted = new();
     private ElectronicInvoice? _edit;
     private string? _msg, _err;
+    private bool _isAdmin;
 
     private static bool IsCabysOk(string? c) => !string.IsNullOrEmpty(c) && c.Length == 13 && c.All(char.IsDigit);
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        _isAdmin = await Me.IsAdminAsync();
+        await LoadAsync();
+    }
 
     private async Task LoadAsync()
     {
@@ -175,7 +198,7 @@ else
 
     private async Task PostAsync(ElectronicInvoice inv)
     {
-        var (ok, error) = await Accounting.PostInvoiceAsync(inv, await Me.NameAsync());
+        var (ok, error) = await Accounting.PostInvoiceAsync(inv, new AccountingActor(await Me.NameAsync(), await Me.IsAdminAsync()));
         _msg = ok ? "Factura contabilizada (asiento generado)." : null;
         _err = ok ? null : error;
         await LoadAsync();
