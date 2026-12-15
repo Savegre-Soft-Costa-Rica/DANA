@@ -1,0 +1,71 @@
+@using Dana.Models
+@using Dana.Services.Accounting
+@inject SettingsService Settings
+
+@* Moneda de un asiento y, si no es la local, su tipo de cambio (moneda local por 1 unidad de la moneda del asiento). *@
+<div class="row g-2 align-items-end">
+    <div class="col-md-3">
+        <label class="form-label">Moneda</label>
+        <select class="form-select" @bind="Entry.Currency" @bind:after="OnCurrencyChangedAsync">
+            @foreach (var c in Catalogs.Currencies) { <option value="@c">@c</option> }
+        </select>
+    </div>
+    @if (!IsLocal)
+    {
+        <div class="col-md-3">
+            <label class="form-label">Tipo de cambio (@Local por 1 @Entry.Currency)</label>
+            <input type="number" step="any" min="0" class="form-control" @bind="Entry.ExchangeRate" />
+        </div>
+        <div class="col-md-6 small">
+            @if (Equivalente() is decimal eq)
+            {
+                <span>Equivale a <strong>@eq.ToString("N2") @Local</strong> (sobre el total de débitos).</span>
+            }
+            else if (Entry.ExchangeRate is null)
+            {
+                <span class="text-danger">Falta el tipo de cambio: escríbalo para registrar el asiento.</span>
+            }
+            else
+            {
+                <span class="text-danger">El tipo de cambio debe ser mayor a cero.</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public JournalEntry Entry { get; set; } = null!;
+    /// <summary>Moneda local de la configuración contable.</summary>
+    [Parameter] public string Local { get; set; } = "CRC";
+
+    private JournalEntry? _prefilled;
+
+    private bool IsLocal => string.Equals(Entry.Currency, Local, StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Solo al recibir un asiento distinto: así no se sobrescribe lo que el usuario escribe en el campo.
+        if (ReferenceEquals(_prefilled, Entry)) return;
+        _prefilled = Entry;
+        if (!IsLocal && Entry.ExchangeRate is null) await SuggestAsync();
+    }
+
+    private async Task OnCurrencyChangedAsync()
+    {
+        // La moneda local no lleva tipo de cambio; una extranjera recibe el sugerido (o queda vacío si falta en la configuración).
+        if (IsLocal) Entry.ExchangeRate = null;
+        else await SuggestAsync();
+    }
+
+    private async Task SuggestAsync()
+    {
+        if (string.IsNullOrEmpty(Entry.Currency)) { Entry.ExchangeRate = null; return; }
+        Entry.ExchangeRate = (await Settings.GetAsync()).RateTo(Local, Entry.Currency);
+    }
+
+    private decimal? Equivalente()
+    {
+        if (IsLocal || Entry.ExchangeRate is not > 0) return null;
+        return Math.Round(Entry.TotalDebit * Entry.ExchangeRate.Value, 2, MidpointRounding.AwayFromZero);
+    }
+}

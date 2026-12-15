@@ -4,13 +4,21 @@
 
 <PageTitle>Dana · Estados financieros</PageTitle>
 
-<PageHeader Title="Estados financieros" Subtitle="Estado de Resultados y Balance General a partir de los asientos registrados.">
+<PageHeader Title="Estados financieros" Subtitle="@_subtitulo">
     <Actions>
         <input type="date" class="form-control mw-filter" @bind="_from" @bind:after="LoadAsync" title="Desde" />
         <input type="date" class="form-control mw-filter" @bind="_to" @bind:after="LoadAsync" title="Hasta" />
         @if (_from is not null || _to is not null) { <button class="btn-secondary" @onclick="ClearDates">Limpiar</button> }
     </Actions>
 </PageHeader>
+
+@if (_excluidos > 0)
+{
+    <div class="alert alert-warning py-2 small">
+        @_excluidos asiento(s) en moneda extranjera no tienen tipo de cambio y no suman en estos estados.
+        <a href="contabilidad/pendientes#sin-tipo-cambio">Complételos aquí</a>.
+    </div>
+}
 
 @if (_rows is null) { <p class="muted">Cargando…</p> }
 else
@@ -98,10 +106,19 @@ else
 @code {
     private List<AccountBalance>? _rows;
     private DateTime? _from, _to;
+    private string _local = "CRC";
+    private int _excluidos;
+
+    private string _subtitulo => $"Estado de Resultados y Balance General a partir de los asientos registrados. Importes en {_local}.";
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
-    private async Task LoadAsync() => _rows = await Accounting.TrialBalanceAsync(_from, _to);
+    private async Task LoadAsync()
+    {
+        _local = await Accounting.LocalCurrencyAsync();
+        _excluidos = (await Accounting.EntriesMissingRateAsync()).Count;
+        _rows = await Accounting.TrialBalanceAsync(_from, _to);
+    }
 
     private async Task ClearDates() { _from = _to = null; await LoadAsync(); }
 }

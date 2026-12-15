@@ -1,7 +1,9 @@
 @page "/contabilidad/pendientes"
+@using System.Globalization
 @using Dana.Models
 @using Dana.Services.Accounting
 @inject AccountingService Accounting
+@inject SettingsService Settings
 @inject CurrentUser Me
 
 <PageTitle>Dana · Pendientes de contabilizar</PageTitle>
@@ -25,8 +27,7 @@ else
                 @foreach (var p in _items)
                 {
                     <tr>
-                        @* Las facturas tienen fecha sin hora: solo los cobros se pasan a hora local. *@
-                        <td class="small text-nowrap">@((p.Kind == "payment" ? p.Date.ToLocalTime() : p.Date).ToString("dd/MM/yyyy"))</td>
+                        <td class="small text-nowrap">@AccountingDates.Day(p.Date).ToString("dd/MM/yyyy")</td>
                         <td>@p.Description</td>
                         <td class="text-end jd-amt">@p.Amount.ToString("N2") <small class="muted">@p.Currency</small></td>
                         <td class="text-end">
@@ -39,8 +40,44 @@ else
     </div>
 }
 
+@if (_sinTipo is { Count: > 0 })
+{
+    <section id="sin-tipo-cambio" class="mt-4">
+        <h5>Asientos sin tipo de cambio</h5>
+        <p class="muted small">
+            Están en moneda extranjera y no suman en los saldos hasta que tengan tipo de cambio (@_local por 1 unidad de su moneda).
+            El valor inicial es el sugerido por la configuración de tipos de cambio; puede cambiarlo.
+        </p>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead><tr><th style="width:110px">Fecha</th><th>Asiento</th><th class="text-end" style="width:160px">Total</th><th style="width:200px">Tipo de cambio</th><th style="width:140px"></th></tr></thead>
+                <tbody>
+                    @foreach (var e in _sinTipo)
+                    {
+                        <tr>
+                            <td class="small text-nowrap">@AccountingDates.Day(e.Date).ToString("dd/MM/yyyy")</td>
+                            <td>N.º @e.Number · @e.Description</td>
+                            <td class="text-end jd-amt">@e.TotalDebit.ToString("N2") <small class="muted">@e.Currency</small></td>
+                            <td>
+                                <input type="number" step="any" min="0" class="form-control form-control-sm text-end" disabled="@(!_isAdmin)"
+                                       value="@RateText(e.Id)" @onchange="(ChangeEventArgs a) => SetRate(e.Id, a.Value)" />
+                            </td>
+                            <td class="text-end">
+                                @if (_isAdmin) { <button class="btn-secondary btn-sm" @onclick="() => SaveRateAsync(e)">Guardar</button> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
 @code {
     private List<PendingPosting>? _items;
+    private List<JournalEntry>? _sinTipo;
+    private readonly Dictionary<string, decimal?> _rates = new();
+    private string _local = "CRC";
     private bool _isAdmin;
     private AccountingActor _actor = new("", false);
     private string? _msg, _err;
@@ -52,7 +89,40 @@ else
         await LoadAsync();
     }
 
-    private async Task LoadAsync() => _items = await Accounting.PendingPostingsAsync();
+    private async Task LoadAsync()
+    {
+        _local = await Accounting.LocalCurrencyAsync();
+        _items = await Accounting.PendingPostingsAsync();
+        _sinTipo = await Accounting.EntriesMissingRateAsync();
+
+        // TryAdd: no pisa lo que el usuario ya escribió en un campo que no se ha guardado.
+        var settings = await Settings.GetAsync();
+        foreach (var e in _sinTipo)
+            if (e.Id is not null && !string.IsNullOrEmpty(e.Currency)) _rates.TryAdd(e.Id, settings.RateTo(_local, e.Currency));
+    }
+
+    private string RateText(string? id) =>
+        id is not null && _rates.TryGetValue(id, out var r) && r is decimal v ? v.ToString(CultureInfo.InvariantCulture) : "";
+
+    /// <summary>El campo de número entrega texto con punto decimal, sin importar la cultura del servidor.</summary>
+    private void SetRate(string? id, object? value)
+    {
+        if (id is null) return;
+        _rates[id] = decimal.TryParse(value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+    }
+
+    private async Task SaveRateAsync(JournalEntry e)
+    {
+        if (e.Id is null || !_rates.TryGetValue(e.Id, out var rate) || rate is null)
+        {
+            _err = "Escriba un tipo de cambio mayor a cero.";
+            return;
+        }
+        var (ok, error) = await Accounting.SetExchangeRateAsync(e.Id, rate.Value, _actor);
+        _err = ok ? null : error;
+        _msg = ok ? $"Asiento N.º {e.Number}: tipo de cambio guardado." : null;
+        await LoadAsync();
+    }
 
     private async Task PostAsync(PendingPosting p)
     {

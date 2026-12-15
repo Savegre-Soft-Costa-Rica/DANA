@@ -1,0 +1,109 @@
+@page "/contabilidad/periodos"
+@using Dana.Models
+@using Dana.Services.Accounting
+@inject AccountingService Accounting
+@inject CurrentUser Me
+@inject DialogService Dialogs
+
+<PageTitle>Dana · Periodos contables</PageTitle>
+
+<PageHeader Title="Periodos contables" Subtitle="Estado de cada mes. Un mes sin estado definido está abierto.">
+    <Actions><a class="btn-secondary" href="contabilidad">← Contabilidad</a></Actions>
+</PageHeader>
+
+@if (!_isAdmin) { <div class="alert alert-info py-2 small">Solo lectura: cambiar el estado de un periodo está reservado a administradores.</div> }
+@if (_msg is not null) { <div class="alert alert-info py-2 small">@_msg</div> }
+@if (_err is not null) { <div class="alert alert-danger py-2 small">@_err</div> }
+
+<div class="d-flex align-items-center gap-3 mb-3">
+    <button class="btn-secondary btn-sm" @onclick="() => CambiarAnioAsync(-1)">← @(_anio - 1)</button>
+    <strong class="fs-5">@_anio</strong>
+    <button class="btn-secondary btn-sm" @onclick="() => CambiarAnioAsync(1)">@(_anio + 1) →</button>
+</div>
+
+<p class="muted small">
+    <strong>Abierto:</strong> se registran, revierten y contabilizan asientos con normalidad.
+    <strong>Restringido:</strong> solo quien escribe a mano puede registrar; el posteo automático no escribe en ese mes.
+    <strong>Bloqueado:</strong> nadie registra, revierte ni contabiliza en ese mes. Para bloquearlo no puede haber borradores fechados en él
+    ni asientos sin tipo de cambio.
+</p>
+
+@if (_periodos.Count == 0) { <p class="muted">Cargando…</p> }
+else
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead><tr><th style="width:180px">Mes</th><th style="width:140px">Estado</th><th class="text-end" style="width:130px">Registrados</th><th class="text-end" style="width:130px">Borradores</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var p in _periodos)
+                {
+                    var st = PeriodStatuses.Get(p.Status);
+                    <tr>
+                        <td>@MesesEs[p.Month - 1] @_anio</td>
+                        <td><Badge Text="@st.Label" Color="@st.Color" /></td>
+                        <td class="text-end">@p.Registered</td>
+                        <td class="text-end">@p.Drafts</td>
+                        <td class="text-end">
+                            @if (_isAdmin)
+                            {
+                                <div class="d-flex justify-content-end gap-2">
+                                    @if (p.Status != PeriodStatuses.Open) { <button class="btn-secondary btn-sm" @onclick="() => CambiarEstadoAsync(p.Month, PeriodStatuses.Open)">Abrir</button> }
+                                    @if (p.Status != PeriodStatuses.Restricted) { <button class="btn-secondary btn-sm" @onclick="() => CambiarEstadoAsync(p.Month, PeriodStatuses.Restricted)">Restringir</button> }
+                                    @if (p.Status != PeriodStatuses.Locked) { <button class="btn-secondary btn-sm" @onclick="() => CambiarEstadoAsync(p.Month, PeriodStatuses.Locked)">Bloquear</button> }
+                                </div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private static readonly string[] MesesEs =
+        ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+
+    private int _anio;
+    private List<AccountingPeriodInfo> _periodos = new();
+    private bool _isAdmin;
+    private AccountingActor _actor = new("", false);
+    private string? _msg, _err;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _anio = AccountingDates.Today().Year;
+        _isAdmin = await Me.IsAdminAsync();
+        _actor = new AccountingActor(await Me.NameAsync(), _isAdmin);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync() => _periodos = await Accounting.GetPeriodsAsync(_anio);
+
+    private async Task CambiarAnioAsync(int delta)
+    {
+        _anio += delta;
+        _msg = _err = null;
+        await LoadAsync();
+    }
+
+    private async Task CambiarEstadoAsync(int mes, string estado)
+    {
+        var actual = _periodos.FirstOrDefault(p => p.Month == mes)?.Status ?? PeriodStatuses.Open;
+        var nombre = $"{MesesEs[mes - 1]} {_anio}";
+
+        if (estado == PeriodStatuses.Locked)
+        {
+            if (!await Dialogs.ConfirmAsync($"¿Bloquear {nombre}? Nadie podrá registrar, revertir ni contabilizar asientos en ese mes. Puede reabrirlo después.", "Bloquear periodo")) return;
+        }
+        else if (actual == PeriodStatuses.Locked)
+        {
+            if (!await Dialogs.ConfirmAsync($"{nombre} está bloqueado. ¿Reabrirlo? Volverá a admitir asientos.", "Reabrir periodo")) return;
+        }
+
+        var (ok, error) = await Accounting.SetPeriodStatusAsync(_anio, mes, estado, _actor);
+        _err = ok ? null : error;
+        _msg = ok ? $"{nombre}: {PeriodStatuses.Get(estado).Label.ToLowerInvariant()}." : null;
+        await LoadAsync();
+    }
+}
