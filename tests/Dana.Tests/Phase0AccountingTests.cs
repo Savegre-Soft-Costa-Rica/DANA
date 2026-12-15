@@ -299,7 +299,7 @@ public class Phase0AccountingTests
 
         var (ok, error) = await Svc.DeleteDraftAsync(registrado.Id!, Admin);
         Assert.False(ok);
-        Assert.Contains("se anula", error);
+        Assert.Contains("se revierte", error);
         Assert.NotNull(await Svc.GetEntryAsync(registrado.Id));
 
         var borrador = AsientoEquilibrado(a.Code, b.Code);
