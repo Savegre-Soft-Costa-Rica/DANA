@@ -117,3 +117,6 @@ public record AgingRow(string Party, string? CompanyId, decimal Current, decimal
 {
     public decimal Total => Current + D1_30 + D31_60 + D61_90 + Over90;
 }
+
+/// <summary>Documento que debería tener asiento y no lo tiene: <c>Kind</c> es "invoice" (factura o nota aceptada) o "payment" (pago cobrado).</summary>
+public record PendingPosting(string Kind, string Id, DateTime Date, string Description, decimal Amount, string Currency);

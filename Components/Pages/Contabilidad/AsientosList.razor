@@ -158,9 +158,12 @@ else if (_entries.Count > 0)
                                 @if (_isAdmin)
                                 {
                                     @if (e.Status == "posted") { <button class="btn-secondary btn-sm" title="Anular (reversa auditable)" @onclick="() => VoidAsync(e)">Anular</button> }
-                                    <button class="icon-btn jd-del" title="Eliminar definitivamente" @onclick="() => DeleteAsync(e)">
-                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                                    </button>
+                                    @if (e.Status == "draft")
+                                    {
+                                        <button class="icon-btn jd-del" title="Eliminar borrador" @onclick="() => DeleteAsync(e)">
+                                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                                        </button>
+                                    }
                                 }
                             </div>
                         </td>
@@ -205,6 +208,7 @@ else if (_entries.Count > 0)
     private string? _expanded;
     private string? _msg, _err;
     private bool _isAdmin;
+    private AccountingActor _actor = new("", false);
 
     // Filtros
     private string _q = "";
@@ -236,6 +240,7 @@ else if (_entries.Count > 0)
     protected override async Task OnInitializedAsync()
     {
         _isAdmin = await Me.IsAdminAsync();
+        _actor = new AccountingActor(await Me.NameAsync(), _isAdmin);
         await LoadAsync();
     }
 
@@ -275,7 +280,7 @@ else if (_entries.Count > 0)
 
     private async Task SaveDraftAsync()
     {
-        var (ok, error) = await Accounting.SaveDraftAsync(_edit!);
+        var (ok, error) = await Accounting.SaveDraftAsync(_edit!, _actor);
         if (!ok) { _err = error; return; }
         _msg = "Borrador guardado."; _err = null;
         await LoadAsync();
@@ -285,9 +290,9 @@ else if (_entries.Count > 0)
     {
         var val = AccountingService.Validate(_edit!);
         if (val is not null) { _err = val; return; }
-        var (ok, _) = await Accounting.SaveDraftAsync(_edit!);
+        var (ok, _) = await Accounting.SaveDraftAsync(_edit!, _actor);
         if (!ok) { _err = "No se pudo guardar antes de registrar."; return; }
-        var (pok, perror) = await Accounting.PostAsync(_edit!.Id!);
+        var (pok, perror) = await Accounting.PostAsync(_edit!.Id!, _actor);
         if (!pok) { _err = perror; await LoadAsync(); return; }
         _msg = "Asiento registrado."; _err = null; _edit = null;
         await LoadAsync();
@@ -296,24 +301,20 @@ else if (_entries.Count > 0)
     private async Task VoidAsync(JournalEntry e)
     {
         if (!await Dialogs.ConfirmAsync($"¿Anular el asiento N.º {e.Number}? Dejará de contar en los saldos.")) return;
-        var (ok, error) = await Accounting.VoidAsync(e.Id!);
+        var (ok, error) = await Accounting.VoidAsync(e.Id!, _actor);
         _err = ok ? null : error; _msg = ok ? "Asiento anulado." : null;
         await LoadAsync();
     }
 
+    /// <summary>Solo borradores: un asiento registrado se anula, no se borra (el servicio también lo rechaza).</summary>
     private async Task DeleteAsync(JournalEntry e)
     {
-        if (!_isAdmin) return;
-        var warn = e.Status switch
-        {
-            "posted" => $"¿Eliminar DEFINITIVAMENTE el asiento N.º {e.Number}? Dejará un hueco en el consecutivo y se perderá el rastro contable. Para una corrección auditable use «Anular». ¿Continuar?",
-            "void" => $"¿Eliminar definitivamente este asiento anulado (N.º {e.Number})?",
-            _ => "¿Eliminar este borrador?",
-        };
-        if (!await Dialogs.ConfirmAsync(warn)) return;
-        await Accounting.DeleteEntryAsync(e.Id!);
+        if (!_isAdmin || e.Status != "draft") return;
+        if (!await Dialogs.ConfirmAsync("¿Eliminar este borrador?")) return;
+        var (ok, error) = await Accounting.DeleteDraftAsync(e.Id!, _actor);
+        if (!ok) { _err = error; return; }
         if (_edit?.Id == e.Id) _edit = null;
-        _msg = "Asiento eliminado."; _err = null;
+        _msg = "Borrador eliminado."; _err = null;
         await LoadAsync();
     }
 }

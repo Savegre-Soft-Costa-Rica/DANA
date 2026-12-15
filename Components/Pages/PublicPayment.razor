@@ -34,14 +34,22 @@
             <h2>@_link.Amount.ToString("N2") @_link.Currency</h2>
             <p class="muted">@_link.Description</p>
 
-            @if (_sandbox)
+            @if (_link.IsTest)
             {
                 <div class="alert alert-warning py-2 small">Modo de pruebas (Sandbox): no se cobra dinero real.</div>
+                @if (_error is not null)
+                {
+                    <div class="alert alert-danger py-2 small">@_error</div>
+                }
                 <EditForm Model="Input" method="post" OnValidSubmit="PayAsync" FormName="pay">
                     <div class="mb-2"><InputText class="form-control" placeholder="Su nombre" @bind-Value="Input.Name" /></div>
                     <div class="mb-2"><InputText type="email" class="form-control" placeholder="Correo (opcional)" @bind-Value="Input.Email" /></div>
                     <button type="submit" class="btn-primary">Pagar @_link.Amount.ToString("N2") @_link.Currency (simulado)</button>
                 </EditForm>
+            }
+            else if (_confirming)
+            {
+                <p class="muted small">Estamos confirmando su pago. Si ya lo realizó, recargue esta página en unos minutos.</p>
             }
             else
             {
@@ -60,21 +68,29 @@
 
     private PaymentLink? _link;
     private AppSettings _s = new();
-    private bool _sandbox;
     private bool _done;
+    private bool _confirming;
+    private string? _error;
 
     protected override async Task OnInitializedAsync()
     {
         Input ??= new();
         _s = await Settings.GetAsync();
         _link = await Tilopay.FindByTokenAsync(Token);
+        // Con el modo de pruebas apagado, los enlaces de prueba no se muestran al cliente
+        if (_link is not null && _link.IsTest && !Tilopay.Sandbox) _link = null;
         if (_link is null) return;
-        _sandbox = _link.Provider == "sandbox";
 
-        if (HttpContext.Request.Method == "POST" && _sandbox && _link.IsPayable)
+        if (HttpContext.Request.Method == "POST" && _link.IsTest)
         {
-            await Tilopay.MarkPaidAsync(_link, Input.Name, Input.Email, Input.Name ?? "Cliente");
-            _done = true;
+            (_done, _error) = await Tilopay.PaySandboxAsync(_link, Input.Name, Input.Email);
+        }
+        else if (HttpContext.Request.Method == "GET" && HttpContext.Request.Query["ret"] == "1" && !_link.IsTest && _link.Status == PaymentStatuses.Pending)
+        {
+            // El retorno del cliente no prueba nada: el pago solo cuenta si Tilopay lo confirma
+            var (ok, _) = await Tilopay.ConfirmAsync(_link, "Tilopay");
+            _done = ok;
+            _confirming = !ok;
         }
     }
 

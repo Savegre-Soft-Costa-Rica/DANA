@@ -56,6 +56,7 @@ else
             <div class="card">
                 <div class="card-header">Accesos</div>
                 <div class="card-body d-grid gap-2">
+                    <a class="btn-secondary" href="contabilidad/pendientes">📥 Pendientes de contabilizar (@_pending)</a>
                     <a class="btn-secondary" href="contabilidad/asientos">📓 Libro diario</a>
                     <a class="btn-secondary" href="contabilidad/mayor">📒 Libro mayor</a>
                     <a class="btn-secondary" href="contabilidad/balance">⚖ Balance de comprobación</a>
@@ -69,7 +70,7 @@ else
 
 @code {
     private bool _loading = true;
-    private int _accounts, _posted, _total;
+    private int _accounts, _posted, _total, _pending;
     private decimal _ingresos, _gastos, _utilidad;
     private List<JournalEntry> _recent = new();
 
@@ -88,6 +89,7 @@ else
         _ingresos = balances.Where(b => b.Account.Type == AccountType.Ingreso).Sum(b => b.Balance);
         _gastos = balances.Where(b => b.Account.Type == AccountType.Gasto).Sum(b => b.Balance);
         _utilidad = _ingresos - _gastos;
+        _pending = (await Accounting.PendingPostingsAsync()).Count;
 
         _loading = false;
     }

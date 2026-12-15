@@ -71,6 +71,19 @@ public class MongoFixture : IDisposable
         services.AddSingleton<Dana.Services.Ai.IChatProvider, Dana.Services.Ai.AnthropicProvider>();
         services.AddSingleton<Dana.Services.Ai.IChatProvider, Dana.Services.Ai.OpenAiProvider>();
         services.AddSingleton<Dana.Services.Ai.AgentService>();
+        // Facturación, pagos y contabilidad (los usan las pruebas Phase0*). Mismo registro que Program.cs.
+        services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        services.AddHttpContextAccessor();
+        services.AddHttpClient("integrations");
+        services.AddSingleton<Dana.Services.Integrations.IntegrationService>();
+        services.AddSingleton<Dana.Services.Invoicing.IElectronicInvoiceProvider, Dana.Services.Invoicing.SendaInvoiceProvider>();
+        services.AddSingleton<Dana.Services.Invoicing.SandboxInvoiceProvider>();
+        services.AddSingleton<Dana.Services.Invoicing.InvoiceService>();
+        services.AddSingleton<Dana.Services.Integrations.TilopayService>();
+        services.AddSingleton<Dana.Services.Invoicing.PaymentPlanService>();
+        services.AddSingleton<Dana.Services.Invoicing.RecurringInvoiceService>();
+        services.AddSingleton<Dana.Services.Accounting.AccountingAccess>();
+        services.AddSingleton<Dana.Services.Accounting.AccountingService>();
         Services = services.BuildServiceProvider();
     }
 

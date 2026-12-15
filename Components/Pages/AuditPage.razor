@@ -15,6 +15,7 @@
         <select class="form-select" style="width:auto" value="@_collection" @onchange="async e => { _collection = e.Value?.ToString() ?? string.Empty; await LoadAsync(); }">
             <option value="">Todo</option><option value="leads">Prospectos</option><option value="deals">Negociaciones</option><option value="contacts">Contactos</option><option value="companies">Compañías</option>
             <option value="pipelines">Embudos</option><option value="users">Usuarios</option><option value="automations">Automatizaciones</option><option value="settings">Configuración</option>
+            <option value="accounts">Plan de cuentas</option><option value="journalentries">Asientos</option>
         </select>
     </Actions>
 </PageHeader>

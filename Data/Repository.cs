@@ -27,7 +27,7 @@ public interface IRepository<T> where T : Entity
 public class MongoRepository<T> : IRepository<T> where T : Entity
 {
     private static readonly string[] IgnoredFields = ["updatedAt", "updatedBy", "createdAt", "createdBy", "history", "_id", "lastLoginAt", "runCount", "lastRunAt", "receivedCount", "lastReceivedAt", "lastPayload", "submitCount", "lastSubmitAt", "passwordHash", "nextQuoteNumber"];
-    private static readonly HashSet<string> Audited = ["leads", "deals", "contacts", "companies", "pipelines", "users", "automations", "apichannels", "leadforms", "emailtemplates", "products", "quotes", "settings", "teams", "documents", "aiagents"];
+    private static readonly HashSet<string> Audited = ["leads", "deals", "contacts", "companies", "pipelines", "users", "automations", "apichannels", "leadforms", "emailtemplates", "products", "quotes", "settings", "teams", "documents", "aiagents", "accounts", "journalentries"];
 
     private readonly IMongoCollection<AuditEntry> _audit;
     private readonly ChangeNotifier _notifier;
@@ -151,7 +151,8 @@ public class MongoRepository<T> : IRepository<T> where T : Entity
     private static string TitleOf(T e) => e switch
     {
         Lead l => l.Title, Deal d => d.Title, Contact c => c.FullName, Company k => k.Title, Pipeline p => p.Name, User u => u.Name,
-        Automation a => a.Name, ApiChannel ch => ch.Name, LeadForm f => f.Name, EmailTemplate t => t.Name, _ => e.GetType().Name
+        Automation a => a.Name, ApiChannel ch => ch.Name, LeadForm f => f.Name, EmailTemplate t => t.Name,
+        Account ac => $"{ac.Code} · {ac.Name}", JournalEntry j => $"Asiento N.º {j.Number} · {j.Description}", _ => e.GetType().Name
     };
 
     /// <summary>Diferencias de primer nivel entre dos documentos (valores como texto, truncados).</summary>

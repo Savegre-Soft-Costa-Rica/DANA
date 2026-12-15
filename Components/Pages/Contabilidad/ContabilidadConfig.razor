@@ -1,4 +1,5 @@
 @page "/contabilidad/configuracion"
+@attribute [Authorize(Policy = "Admin")]
 @using Dana.Services.Accounting
 @inject SettingsService Settings
 @inject AccountingService Accounting

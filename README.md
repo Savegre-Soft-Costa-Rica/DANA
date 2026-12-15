@@ -125,6 +125,8 @@ Las facturas (`/facturas`) se emiten desde una cotización (`emitir_factura`). E
 
 Módulo de contabilidad en partida doble: **plan de cuentas**, **asientos de diario** (un asiento solo se registra si los débitos igualan a los créditos), **libro mayor**, **balance de comprobación** y **estados financieros**. Las facturas y los cobros se contabilizan con asientos idempotentes (factura → CxC / Ingreso / IVA; cobro → Banco / CxC). El **posteo automático** se activa en **Configuración contable** (`/contabilidad/configuracion`, por defecto **desactivado**: el posteo es manual con el botón "Contabilizar"). **Cuentas por cobrar** (`/contabilidad/cxc`) muestra el aging a partir de las cuotas no pagadas de los planes de pago, y cada compañía puede tener un **límite de crédito**.
 
+Solo los **administradores** modifican la contabilidad; la regla vive en el servicio (`AccountingAccess`), no solo en la pantalla. Un nombre de usuario concede permiso solo si todos sus usuarios activos son administradores, porque los nombres no son únicos. Un asiento solo se registra si todas sus cuentas existen, están activas y aceptan movimientos. Una cuenta usada en asientos no puede cambiar de código ni de tipo, ni dejar de aceptar movimientos. Solo se eliminan borradores: un asiento registrado se anula, no se borra. Los documentos de prueba (Sandbox) no se contabilizan. **Pendientes de contabilizar** (`/contabilidad/pendientes`) lista las facturas y notas aceptadas y los cobros que aún no tienen asiento.
+
 ### Panel de ingresos (`/ingresos`)
 
 Resumen de facturación con KPIs de **MRR/ARR**, suscripciones activas y **churn** del mes, montos **por cobrar / vencidos**, **renovaciones** de los próximos 30 días, cobros vencidos (días de atraso) y suscripciones por estado.

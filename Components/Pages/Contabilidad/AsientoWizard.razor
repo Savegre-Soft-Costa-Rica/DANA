@@ -1,6 +1,7 @@
 @using Dana.Models
 @using Dana.Services.Accounting
 @inject AccountingService Accounting
+@inject CurrentUser Me
 
 @* Asistente guiado para crear un asiento de diario en 3 pasos. Úselo desde el libro diario. *@
 <div class="card mb-3">
@@ -194,11 +195,12 @@
         _busy = true;
         try
         {
-            var (ok, error) = await Accounting.SaveDraftAsync(_e);
+            var actor = new AccountingActor(await Me.NameAsync(), await Me.IsAdminAsync());
+            var (ok, error) = await Accounting.SaveDraftAsync(_e, actor);
             if (!ok) { _err = error; return; }
             if (post)
             {
-                var (pok, perror) = await Accounting.PostAsync(_e.Id!);
+                var (pok, perror) = await Accounting.PostAsync(_e.Id!, actor);
                 if (!pok) { _err = perror; return; }
             }
             await OnFinished.InvokeAsync(post ? "Asiento registrado." : "Borrador guardado.");

@@ -1,0 +1,64 @@
+@page "/contabilidad/pendientes"
+@using Dana.Models
+@using Dana.Services.Accounting
+@inject AccountingService Accounting
+@inject CurrentUser Me
+
+<PageTitle>Dana · Pendientes de contabilizar</PageTitle>
+
+<PageHeader Title="Pendientes de contabilizar" Subtitle="Facturas y notas aceptadas, y cobros, que todavía no tienen asiento.">
+    <Actions><a class="btn-secondary" href="contabilidad">← Contabilidad</a></Actions>
+</PageHeader>
+
+@if (!_isAdmin) { <div class="alert alert-info py-2 small">Solo lectura: contabilizar está reservado a administradores.</div> }
+@if (_msg is not null) { <div class="alert alert-info py-2 small">@_msg</div> }
+@if (_err is not null) { <div class="alert alert-danger py-2 small">@_err</div> }
+
+@if (_items is null) { <p class="muted">Cargando…</p> }
+else if (_items.Count == 0) { <div class="empty-state">No hay documentos pendientes de contabilizar.</div> }
+else
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead><tr><th style="width:110px">Fecha</th><th>Documento</th><th class="text-end" style="width:160px">Monto</th><th style="width:160px"></th></tr></thead>
+            <tbody>
+                @foreach (var p in _items)
+                {
+                    <tr>
+                        @* Las facturas tienen fecha sin hora: solo los cobros se pasan a hora local. *@
+                        <td class="small text-nowrap">@((p.Kind == "payment" ? p.Date.ToLocalTime() : p.Date).ToString("dd/MM/yyyy"))</td>
+                        <td>@p.Description</td>
+                        <td class="text-end jd-amt">@p.Amount.ToString("N2") <small class="muted">@p.Currency</small></td>
+                        <td class="text-end">
+                            @if (_isAdmin) { <button class="btn-secondary btn-sm" @onclick="() => PostAsync(p)">📘 Contabilizar</button> }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<PendingPosting>? _items;
+    private bool _isAdmin;
+    private AccountingActor _actor = new("", false);
+    private string? _msg, _err;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isAdmin = await Me.IsAdminAsync();
+        _actor = new AccountingActor(await Me.NameAsync(), _isAdmin);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync() => _items = await Accounting.PendingPostingsAsync();
+
+    private async Task PostAsync(PendingPosting p)
+    {
+        var (ok, error) = await Accounting.PostPendingAsync(p.Kind, p.Id, _actor);
+        _err = ok ? null : error;
+        _msg = ok ? "Documento contabilizado (asiento generado)." : null;
+        await LoadAsync();
+    }
+}
