@@ -85,6 +85,8 @@ public class MongoFixture : IDisposable
         services.AddSingleton<Dana.Services.Accounting.AccountingAccess>();
         services.AddSingleton<Dana.Services.Accounting.AccountingService>();
         Services = services.BuildServiceProvider();
+        // Como en el arranque de la aplicación: los índices únicos de asientos y periodos deben existir en las pruebas.
+        if (Available) Services.GetRequiredService<Dana.Services.Accounting.AccountingService>().EnsureIndexesAsync().GetAwaiter().GetResult();
     }
 
     private static MongoClientSettings Tap(MongoClientSettings s) { s.ServerSelectionTimeout = TimeSpan.FromSeconds(3); return s; }

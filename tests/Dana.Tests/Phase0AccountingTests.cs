@@ -148,7 +148,7 @@ public class Phase0AccountingTests
         var borrador = AsientoEquilibrado(a.Code, b.Code);
         Assert.True((await svc.SaveDraftAsync(borrador, Admin)).Ok);
         Assert.Equal(AccountingAccess.Denied, (await svc.PostAsync(borrador.Id!, SinPermiso)).Error);
-        Assert.Equal(AccountingAccess.Denied, (await svc.VoidAsync(borrador.Id!, SinPermiso)).Error);
+        Assert.Equal(AccountingAccess.Denied, (await svc.ReverseAsync(borrador.Id!, null, SinPermiso)).Error);
         Assert.Equal(AccountingAccess.Denied, (await svc.DeleteDraftAsync(borrador.Id!, SinPermiso)).Error);
         Assert.Equal(AccountingAccess.Denied, (await svc.SaveDraftAsync(AsientoEquilibrado(a.Code, b.Code), SinPermiso)).Error);
         Assert.Equal("draft", (await svc.GetEntryAsync(borrador.Id))!.Status);

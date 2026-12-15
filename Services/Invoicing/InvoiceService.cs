@@ -114,6 +114,18 @@ public class InvoiceService
                     return Fail(invoice, $"El saldo disponible de la factura es {saldo:N2} {original.Currency}; esta nota suma {invoice.Total:N2}.");
             }
         }
+
+        // Tipo de cambio a colones fijado antes de enviar: Hacienda lo recibe y el asiento contable lo usa.
+        // Una nota hereda el de su factura original. Una factura rechazada que se reenvía toma el vigente, no el del primer intento.
+        if (invoice.Kind != "credit" || invoice.ExchangeRate is null)
+        {
+            decimal? rate = null;
+            if (invoice.Kind == "credit" && invoice.ReferenceId is not null)
+                rate = (await _invoices.GetByIdAsync(invoice.ReferenceId))?.ExchangeRate;
+            rate ??= (await _sp.GetRequiredService<SettingsService>().GetAsync()).RateTo("CRC", invoice.Currency);
+            if (rate is null) return Fail(invoice, $"Falta el tipo de cambio de {invoice.Currency}: configúrelo antes de enviar.");
+            invoice.ExchangeRate = rate;
+        }
         if (!_provider.IsConfigured) return Fail(invoice, "No hay proveedor de facturación electrónica configurado.");
 
         var result = await _provider.SubmitAsync(invoice);

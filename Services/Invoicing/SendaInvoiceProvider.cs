@@ -192,7 +192,7 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
         var currency = (inv.Currency ?? "CRC").ToUpperInvariant();
         if (currency != "CRC")
         {
-            var tc = TipoCambio(app, currency);
+            var tc = inv.ExchangeRate ?? TipoCambio(app, currency);
             payload["moneda"] = tc is null ? new { codigo = currency } : (object)new { codigo = currency, tipoCambio = tc.Value };
         }
 
@@ -222,11 +222,7 @@ public class SendaInvoiceProvider : IElectronicInvoiceProvider
     };
 
     /// <summary>Colones por 1 unidad de la moneda del comprobante, a partir de los tipos de cambio de AppSettings.</summary>
-    private static decimal? TipoCambio(AppSettings app, string currency)
-    {
-        if (!app.Rates.TryGetValue("CRC", out var crc) || !app.Rates.TryGetValue(currency, out var cur) || cur == 0) return null;
-        return Math.Round(crc / cur, 5);
-    }
+    private static decimal? TipoCambio(AppSettings app, string currency) => app.RateTo("CRC", currency);
 
     private static string Digits(string? s) => string.IsNullOrEmpty(s) ? "" : Regex.Replace(s, @"\D", "");
 

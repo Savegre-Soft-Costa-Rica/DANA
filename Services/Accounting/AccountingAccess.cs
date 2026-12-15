@@ -3,10 +3,10 @@ using Dana.Models;
 namespace Dana.Services.Accounting;
 
 /// <summary>Quién hace un cambio contable. <c>CanWrite</c> lo decide <see cref="AccountingAccess"/> o la sesión del administrador.</summary>
-public record AccountingActor(string Name, bool CanWrite)
+public record AccountingActor(string Name, bool CanWrite, bool IsAutomatic = false)
 {
     /// <summary>Posteo automático (facturas y pagos): lo hace el sistema, no una persona.</summary>
-    public static AccountingActor System(string? name = null) => new(string.IsNullOrWhiteSpace(name) ? "Sistema" : name, true);
+    public static AccountingActor System(string? name = null) => new(string.IsNullOrWhiteSpace(name) ? "Sistema" : name, true, true);
 }
 
 /// <summary>Permiso para modificar la contabilidad, decidido en el servicio y no solo en la pantalla.

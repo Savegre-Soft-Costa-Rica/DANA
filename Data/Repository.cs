@@ -16,6 +16,8 @@ public interface IRepository<T> where T : Entity
     Task<long> CountAsync(Expression<Func<T, bool>>? predicate = null);
     Task<T> InsertAsync(T entity);
     Task UpdateAsync(T entity);
+    /// <summary>Reemplaza el documento solo si aún cumple <paramref name="condition"/>. False si no modificó nada.</summary>
+    Task<bool> UpdateIfAsync(T entity, Expression<Func<T, bool>> condition);
     /// <summary>Borrado lógico (papelera).</summary>
     Task DeleteAsync(string id, string? by = null);
     Task RestoreAsync(string id, string? by = null);
@@ -27,7 +29,7 @@ public interface IRepository<T> where T : Entity
 public class MongoRepository<T> : IRepository<T> where T : Entity
 {
     private static readonly string[] IgnoredFields = ["updatedAt", "updatedBy", "createdAt", "createdBy", "history", "_id", "lastLoginAt", "runCount", "lastRunAt", "receivedCount", "lastReceivedAt", "lastPayload", "submitCount", "lastSubmitAt", "passwordHash", "nextQuoteNumber"];
-    private static readonly HashSet<string> Audited = ["leads", "deals", "contacts", "companies", "pipelines", "users", "automations", "apichannels", "leadforms", "emailtemplates", "products", "quotes", "settings", "teams", "documents", "aiagents", "accounts", "journalentries"];
+    private static readonly HashSet<string> Audited = ["leads", "deals", "contacts", "companies", "pipelines", "users", "automations", "apichannels", "leadforms", "emailtemplates", "products", "quotes", "settings", "teams", "documents", "aiagents", "accounts", "journalentries", "accountingperiods"];
 
     private readonly IMongoCollection<AuditEntry> _audit;
     private readonly ChangeNotifier _notifier;
@@ -105,6 +107,23 @@ public class MongoRepository<T> : IRepository<T> where T : Entity
         _notifier.Publish(_name, entity.Id);
     }
 
+    public async Task<bool> UpdateIfAsync(T entity, Expression<Func<T, bool>> condition)
+    {
+        GuardWrite();
+        entity.UpdatedAt = DateTime.UtcNow;
+        List<AuditChange>? changes = null;
+        if (Audited.Contains(_name))
+        {
+            var previous = await Collection.Find(x => x.Id == entity.Id).FirstOrDefaultAsync();
+            if (previous is not null) changes = Diff(previous.ToBsonDocument(), entity.ToBsonDocument());
+        }
+        var result = await Collection.ReplaceOneAsync(Builders<T>.Filter.And(Builders<T>.Filter.Eq(x => x.Id, entity.Id), Builders<T>.Filter.Where(condition)), entity);
+        if (result.ModifiedCount == 0) return false;
+        if (changes is { Count: > 0 }) await AuditAsync(entity, "update", entity.UpdatedBy, changes);
+        _notifier.Publish(_name, entity.Id);
+        return true;
+    }
+
     public async Task DeleteAsync(string id, string? by = null)
     {
         GuardWrite();
@@ -152,7 +171,8 @@ public class MongoRepository<T> : IRepository<T> where T : Entity
     {
         Lead l => l.Title, Deal d => d.Title, Contact c => c.FullName, Company k => k.Title, Pipeline p => p.Name, User u => u.Name,
         Automation a => a.Name, ApiChannel ch => ch.Name, LeadForm f => f.Name, EmailTemplate t => t.Name,
-        Account ac => $"{ac.Code} · {ac.Name}", JournalEntry j => $"Asiento N.º {j.Number} · {j.Description}", _ => e.GetType().Name
+        Account ac => $"{ac.Code} · {ac.Name}", JournalEntry j => $"Asiento N.º {j.Number} · {j.Description}",
+        AccountingPeriod p => $"Periodo {p.Year}-{p.Month:00}", _ => e.GetType().Name
     };
 
     /// <summary>Diferencias de primer nivel entre dos documentos (valores como texto, truncados).</summary>

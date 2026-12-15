@@ -68,6 +68,16 @@ public class MongoInitializer : IHostedService
         {
             _logger.LogError(ex, "No se pudo inicializar MongoDB. Verifique la cadena de conexión (Mongo:ConnectionString).");
         }
+
+        // Aparte: un asiento antiguo duplicado no debe impedir el resto del arranque.
+        try
+        {
+            await _services.GetRequiredService<Dana.Services.Accounting.AccountingService>().EnsureIndexesAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "No se pudieron crear los índices contables (numeración y unicidad de asientos).");
+        }
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;

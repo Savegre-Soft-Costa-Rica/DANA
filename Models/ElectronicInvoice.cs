@@ -1,3 +1,4 @@
+using Dana.Services.Accounting;
 using MongoDB.Bson.Serialization.Attributes;
 
 namespace Dana.Models;
@@ -53,7 +54,9 @@ public class ElectronicInvoice : Entity
     public string? ReceiverEmail { get; set; }
 
     public string Currency { get; set; } = "CRC";
-    public DateTime Date { get; set; } = DateTime.UtcNow.Date;
+    /// <summary>Colones por 1 unidad de <see cref="Currency"/>, fijado al enviar a Hacienda (1 si es CRC).</summary>
+    public decimal? ExchangeRate { get; set; }
+    public DateTime Date { get; set; } = AccountingDates.Today();
     public string? Notes { get; set; }
     public List<InvoiceLine> Lines { get; set; } = new();
 

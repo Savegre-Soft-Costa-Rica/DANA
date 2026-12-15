@@ -301,8 +301,8 @@ else if (_entries.Count > 0)
     private async Task VoidAsync(JournalEntry e)
     {
         if (!await Dialogs.ConfirmAsync($"¿Anular el asiento N.º {e.Number}? Dejará de contar en los saldos.")) return;
-        var (ok, error) = await Accounting.VoidAsync(e.Id!, _actor);
-        _err = ok ? null : error; _msg = ok ? "Asiento anulado." : null;
+        var (ok, error, _) = await Accounting.ReverseAsync(e.Id!, null, _actor);
+        _err = ok ? null : error; _msg = ok ? "Asiento revertido." : null;
         await LoadAsync();
     }
 
